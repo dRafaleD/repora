@@ -31,7 +31,7 @@ History scanning defaults to HEAD and its ancestors. Add --all-refs with --histo
 
 ## Detection
 
-Secret rules include private-key headers, GitHub/Slack/Stripe/npm tokens, AWS access-key IDs, Google API-key formats, hardcoded passwords/API tokens/JWT signing secrets, credential-bearing connection URLs and JSON service-account markers.
+Secret rules include private-key headers, GitHub/OpenAI/Anthropic/Hugging Face/Groq/Slack/Stripe/npm/SendGrid/Telegram/Resend tokens, AWS access-key IDs, Google API-key formats, JWTs, Bearer tokens, `NEXT_PUBLIC_*`/`VITE_*`/`REACT_APP_*`/`NUXT_PUBLIC_*` client-exposed secrets, hardcoded passwords/API tokens/JWT signing secrets (with Shannon-entropy noise filtering), credential-bearing connection URLs and JSON service-account markers.
 
 Sensitive-file rules include `.env`, private-key files, certificate stores, Terraform state and selected credential/package-manager files. Example environment files are still content-scanned. A filename match alone does not prove that credentials are present.
 
@@ -41,7 +41,7 @@ Findings include priority, confidence in the pattern match, explanation, remedia
 
 ## Configuration and exceptions
 
-REPORA loads `guvenlikbakici.toml` from the scan root, or from the parent directory for a single-file scan. Use `--config PATH` to select another configuration.
+REPORA loads `repora.toml` from the scan root (falling back to the legacy `guvenlikbakici.toml` if present), or from the parent directory for a single-file scan. Use `--config PATH` to select another configuration, or `repora init` to scaffold a starter file.
 
 ```toml
 exclude = ["reports/**", "test-output/**"]
@@ -83,7 +83,7 @@ SARIF 2.1.0 contains encoded relative paths, rule IDs, locations and source meta
 
 ## Coverage and exit codes
 
-REPORA reads UTF-8 text files without executing project code, installing project packages or changing scan targets. Git hooks and external diff/textconv helpers are not executed. Normal scans do not apply `.gitignore`, so ignored local `.env` files can still be found. `tracked` describes index status and does not prove a file has been pushed.
+REPORA reads UTF-8 text files without executing project code, installing project packages or changing scan targets. Git hooks and external diff/textconv helpers are not executed. Normal scans do not apply `.gitignore` unless `--respect-gitignore` (or `respect_gitignore = true`) is set, so ignored local `.env` files are still reviewed by default. Skipped binary/non-UTF-8 files are recorded under `skipped` without marking `complete: false`, unless `--strict-coverage` (or `strict_coverage = true`) is enabled. `tracked` describes index status and does not prove a file has been pushed.
 
 Excluded directories: `.git`, `.repora`, `node_modules`, `target`, `vendor`, `.venv`, `venv`, `dist`, `build`; these exclusions also apply to Git blobs. Symlinks are not followed. Submodules must be scanned separately. Archive/binary contents, data flow and application authorization logic are outside this tool's scope.
 

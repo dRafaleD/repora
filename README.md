@@ -10,7 +10,7 @@ A small Rust CLI for exposed secrets, sensitive files, risky configuration and l
 English interface. Green-on-black terminal. Offline by default.
 
 [![CI](https://github.com/dRafaleD/repora/actions/workflows/check.yml/badge.svg)](https://github.com/dRafaleD/repora/actions/workflows/check.yml)
-![Version](https://img.shields.io/badge/version-0.4.0-22c55e)
+![Version](https://img.shields.io/badge/version-0.5.0-22c55e)
 ![Rust](https://img.shields.io/badge/built_with-Rust-dea584)
 [![MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 
@@ -24,13 +24,19 @@ English interface. Green-on-black terminal. Offline by default.
 
 ## Why REPORA?
 
-Fast prototyping can leave hardcoded credentials, local `.env` files and unsafe defaults behind. REPORA gives you a small, explainable review step before you commit or share a repository.
+Fast AI-assisted prototyping ("vibe coding") can leave exposed API keys, local `.env` files, `NEXT_PUBLIC_*` secret leaks and unsafe defaults behind. REPORA gives you a fast, multi-core, explainable review step before you commit or share a repository.
 
 It reads source text and local Git data, keeps detected values out of its output, and shows where each pattern was found. Findings are review signals; they do not establish credential validity or exploitability.
 
 ## Quick start
 
-Install [Rust and Cargo](https://www.rust-lang.org/tools/install), then build from source:
+Download a prebuilt archive from [GitHub Releases](https://github.com/dRafaleD/repora/releases) (published on tagged `v*` releases for Linux, Windows and macOS), or install from source with [Rust and Cargo](https://www.rust-lang.org/tools/install):
+
+```sh
+cargo install --git https://github.com/dRafaleD/repora.git --locked --bin repora
+```
+
+Or build from a local clone:
 
 ```sh
 git clone https://github.com/dRafaleD/repora.git
@@ -41,6 +47,10 @@ cargo install --path . --locked --bin repora
 Ensure Cargo's `bin` directory is on `PATH`: normally `%USERPROFILE%\.cargo\bin` on Windows or `$HOME/.cargo/bin` on Linux/macOS.
 
 ```sh
+# Initialize repora.toml (optionally add pre-commit hook and GitHub workflow).
+repora init
+repora init --hook --ci
+
 # Open the interactive workspace in your current directory.
 repora
 
@@ -62,16 +72,16 @@ Use **↑ / ↓** and **Enter**, or **1–9**, in the workspace. **Q**, **Esc** 
 
 | Area | What you can review |
 |---|---|
-| Secrets | Private-key headers, selected provider token formats, hardcoded passwords/API secrets and credential-bearing URLs |
+| Secrets & AI Keys | Private keys, OpenAI, Anthropic, Hugging Face, Groq, GitHub, AWS, Google, Slack, Stripe, npm, SendGrid, Telegram, Resend, JWT, Bearer tokens, `NEXT_PUBLIC_*`/`VITE_*` client-exposed secrets, hardcoded secrets (with Shannon-entropy noise filtering) and credential URLs |
 | Sensitive files | `.env`, selected credential files, key stores and Terraform state |
 | Configuration | Debug, wildcard CORS, disabled TLS, unsafe containers and selected workflow/cookie/auth signals |
-| Git | Working tree, changed files, staged **index contents**, and bounded local history |
+| Git | Working tree (parallel multi-core scan), changed files, staged **index contents**, optional `--respect-gitignore`, and bounded local history |
 | Dependencies | Offline locked-package inventory; optional OSV advisory checks |
 | Review | Interactive explorer with search, priority, rule, filename and new-finding filters |
 | Baselines | Compare redacted-context fingerprints and focus on new findings |
 | Reports | Text, JSON, SARIF 2.1.0 and standalone searchable HTML |
-| Policy | TOML exclusions, justified expiring exceptions and custom regex rules |
-| Diagnostics | Local installation, PATH, configuration, Git and Cargo checks |
+| Policy | `repora.toml` exclusions, expiring exceptions, inline `repora:ignore` comments and custom regex rules |
+| Diagnostics & Setup | `repora init` starter config/hook/CI generator and `repora doctor` environment checks |
 
 ## Commands
 
@@ -120,17 +130,25 @@ Only complete, unfiltered scans can create baselines. They are bound to the same
 
 ### Configure your scan
 
-REPORA loads `guvenlikbakici.toml` from the scan root. The legacy filename is retained for compatibility; use `--config` to select another file.
+REPORA loads `repora.toml` from the scan root (falling back to the legacy `guvenlikbakici.toml` if present). Use `--config` to select another file, or run `repora init` to create a starter `repora.toml`.
 
 ```toml
-exclude = ["reports/**", "docs/assets/**"]
+exclude = ["reports/**", "coverage/**"]
 disabled_rules = []
+respect_gitignore = false
+strict_coverage = false
 
 [[exceptions]]
 rule = "hardcoded-secret"
 path = "tests/fixtures/**"
 reason = "Synthetic regression fixtures only."
 expires = "2026-12-31"
+```
+
+You can also suppress specific lines directly in code while keeping an audit record under `suppressed`:
+
+```js
+const testKey = "syntheticTestSecret"; // repora:ignore hardcoded-secret -- synthetic fixture
 ```
 
 Paths use `/` separators and are relative to the scan root. Exceptions require a reason; expiry is inclusive through the specified UTC day. Suppressed findings remain visible in JSON. Prefer narrow exceptions over globally disabling rules.
@@ -149,7 +167,7 @@ Reports omit detected credential values and source excerpts. Paths, package meta
 
 REPORA performs bounded text-pattern analysis. It does not execute scan-target code, install target dependencies, follow symlinks, extract archives, analyze binaries or trace application data flow and authorization. Git hooks and external diff/textconv helpers are disabled for scanning.
 
-Default excluded directories: `.git`, `.repora`, `node_modules`, `target`, `vendor`, `.venv`, `venv`, `dist`, `build`. Submodules need separate scans. Normal scans do **not** inherit `.gitignore`.
+Default excluded directories: `.git`, `.repora`, `node_modules`, `target`, `vendor`, `.venv`, `venv`, `dist`, `build`. Submodules need separate scans. Normal scans do **not** inherit `.gitignore` unless `--respect-gitignore` (or `respect_gitignore = true`) is enabled.
 
 | Bound | Limit |
 |---|---|
@@ -162,7 +180,7 @@ Default excluded directories: `.git`, `.repora`, `node_modules`, `target`, `vend
 | Git subprocess | 20 seconds, with bounded output |
 | Detailed skip records | First 1,000; total count preserved |
 
-Binary/non-UTF-8 files, oversized files, read errors and reached limits mark a scan **incomplete**. Images can therefore cause code `2`; inspect coverage before treating it as a tool failure. Exclusions define a narrower reviewed scope. `complete: true` means that scope completed, not that a repository is secure. Avoid changing targets during a scan; scans are not atomic snapshots.
+Binary/non-UTF-8 files (such as images, fonts and compiled assets) are transparently recorded under `skipped` without failing the scan (`complete: true`). Pass `--strict-coverage` if you want skipped binary/non-UTF-8 files to mark coverage incomplete (`exit 2`). Oversized files, read errors and reached limits always mark a scan **incomplete**. Exclusions define a narrower reviewed scope. `complete: true` means that scope completed, not that a repository is secure. Avoid changing targets during a scan; scans are not atomic snapshots.
 
 | Exit | Meaning |
 |---|---|
@@ -193,9 +211,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
 
-The suite has 39 distinct tests with synthetic values and temporary Git repositories; unit tests run through both binary entry points. A local Windows stability exercise covered 25 project folders and 136 CLI invocations with no observed crashes or timeouts, and identical repeated working-tree reports. Coverage was incomplete in 15 folders. This does not establish detection accuracy or platform-wide guarantees; private target reports are not distributed.
+The suite includes unit, CLI, UI and advanced integration tests with synthetic values and temporary Git repositories; unit tests run through both binary entry points.
 
-The `guvenlikbakici` source binary is retained for compatibility. `repora update --source /path/to/repora` supports explicit local-source updates on Windows and builds that trusted source. No remote update feed or prebuilt release installer is configured.
+The `guvenlikbakici` source binary is retained for compatibility. `repora update --source /path/to/repora` supports explicit local-source updates on Windows and builds that trusted source. Tagged `v*` releases build precompiled binaries via [Release Binaries](.github/workflows/release.yml).
 
 ## License
 
