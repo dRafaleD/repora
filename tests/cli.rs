@@ -528,16 +528,18 @@ fn workflow_rules_only_apply_to_workflow_paths() {
 fn markdown_format_escapes_table_cells_and_never_leaks_secrets() {
     let dir = tempdir().unwrap();
     fs::write(
-        dir.path().join("pipe|name.txt"),
-        "password=mustNeverLeakMarkdown",
+        dir.path().join("repora.toml"),
+        "[[custom_rules]]\nid='custom-md-test'\npattern='MDTEST_[A-Z]{10}'\nmessage='Check | <script>alert(1)</script> `val`.'\nexplanation='Synthetic markdown escaping check.'\n",
     )
     .unwrap();
+    let token = format!("MDTEST_{}", "A".repeat(10));
+    fs::write(dir.path().join("config.txt"), &token).unwrap();
     let out = scan_args(dir.path(), &["--format", "markdown", "--fail-on-findings"]);
     assert_eq!(out.status.code(), Some(1));
     let md = String::from_utf8(out.stdout).unwrap();
     assert!(md.contains("## REPORA Repository Review"));
-    assert!(md.contains("pipe\\|name.txt"));
-    assert!(!md.contains("mustNeverLeakMarkdown"));
+    assert!(md.contains("Check \\| &lt;script&gt;alert(1)&lt;/script&gt; \\`val\\`."));
+    assert!(!md.contains(&token));
 }
 
 #[test]
