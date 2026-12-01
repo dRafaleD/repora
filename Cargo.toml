@@ -1,6 +1,6 @@
 [package]
 name = "repora"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "Offline-first Rust CLI for repository secrets, risky configuration, Git history and dependency review."
 repository = "https://github.com/dRafaleD/repora"

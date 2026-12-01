@@ -10,7 +10,7 @@ A small Rust CLI for exposed secrets, sensitive files, risky configuration and l
 English interface. Green-on-black terminal. Offline by default.
 
 [![CI](https://github.com/dRafaleD/repora/actions/workflows/check.yml/badge.svg)](https://github.com/dRafaleD/repora/actions/workflows/check.yml)
-![Version](https://img.shields.io/badge/version-0.5.0-22c55e)
+![Version](https://img.shields.io/badge/version-0.5.1-22c55e)
 ![Rust](https://img.shields.io/badge/built_with-Rust-dea584)
 [![MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 
