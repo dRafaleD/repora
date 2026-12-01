@@ -483,6 +483,7 @@ fn scan_blobs(
     report: &mut Report,
     dependencies: &mut crate::dependencies::Inventory,
 ) {
+    let mut eligible: Vec<(String, &Blob)> = Vec::new();
     for blob in blobs {
         let absolute: PathBuf = git.root.join(&blob.path);
         let Some(path) = relative(root, &absolute) else {
@@ -506,6 +507,21 @@ fn scan_blobs(
         {
             continue;
         }
+        eligible.push((path, blob));
+    }
+    let fetch_oids: Vec<&str> = eligible
+        .iter()
+        .filter(|(_, blob)| ["100644", "100755"].contains(&blob.mode.as_str()))
+        .map(|(_, blob)| blob.oid.as_str())
+        .collect();
+    let contents = match git.read_blobs(&fetch_oids) {
+        Ok(map) => Some(map),
+        Err(err) => {
+            report.error(err);
+            None
+        }
+    };
+    for (path, blob) in eligible {
         let location = Location {
             path: &path,
             git_status: if source == "history" {
@@ -524,9 +540,13 @@ fn scan_blobs(
             report.skip(&path, source, "symlink-or-submodule");
             continue;
         }
-        match git.blob(&blob.oid) {
-            Ok(Some(bytes)) => analyze(
-                &bytes,
+        let Some(map) = &contents else {
+            report.skip(&path, source, "git-blob-read-error");
+            continue;
+        };
+        match map.get(&blob.oid) {
+            Some(Some(bytes)) => analyze(
+                bytes,
                 &location,
                 config,
                 rules,
@@ -534,9 +554,9 @@ fn scan_blobs(
                 report,
                 dependencies,
             ),
-            Ok(None) => report.skip(&path, source, "file-size-limit"),
-            Err(err) => {
-                report.error(err);
+            Some(None) => report.skip(&path, source, "file-size-limit"),
+            None => {
+                report.error("git-blob-read-error");
                 report.skip(&path, source, "git-blob-read-error");
             }
         }

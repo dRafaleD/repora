@@ -751,3 +751,23 @@ fn utf8_bom_and_unquoted_code_expressions_are_handled_accurately() {
     assert!(rules.contains(&"environment-file"));
     assert!(!rules.contains(&"hardcoded-secret"));
 }
+
+#[test]
+fn staged_batch_blob_reader_respects_file_size_limit() {
+    let dir = tempdir().unwrap();
+    git(dir.path(), &["init", "-q"]);
+    let large = fs::File::create(dir.path().join("big.txt")).unwrap();
+    large.set_len(4 * 1024 * 1024 + 1).unwrap();
+    fs::write(
+        dir.path().join("small.txt"),
+        secret("password", "syntheticBatchBlobSecret"),
+    )
+    .unwrap();
+    git(dir.path(), &["add", "."]);
+    let result = run(dir.path(), &["--staged", "--json"]);
+    assert_eq!(result.status.code(), Some(2));
+    let report = json(&result);
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(report["skipped"][0]["reason"], "file-size-limit");
+}

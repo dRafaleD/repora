@@ -1,6 +1,6 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::Read,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -15,6 +15,15 @@ pub struct Git {
 
 // Pipes are drained concurrently, but never retain more than the requested bound.
 pub fn run(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>, &'static str> {
+    run_with_stdin(root, args, None, max)
+}
+
+fn run_with_stdin(
+    root: &Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+    max: usize,
+) -> Result<Vec<u8>, &'static str> {
     let mut command = Command::new("git");
     command
         .current_dir(root)
@@ -31,10 +40,21 @@ pub fn run(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>, &'static s
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = command.spawn().map_err(|_| "git-unavailable")?;
+    let writer = input.map(|data| {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let payload = data.to_vec();
+        thread::spawn(move || {
+            let _ = stdin.write_all(&payload);
+        })
+    });
     let stdout = child.stdout.take().ok_or("git-output-error")?;
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -46,7 +66,12 @@ pub fn run(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>, &'static s
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if start.elapsed() < Duration::from_secs(20) => {
-                thread::sleep(Duration::from_millis(10))
+                let step = if start.elapsed() < Duration::from_millis(25) {
+                    Duration::from_millis(1)
+                } else {
+                    Duration::from_millis(5)
+                };
+                thread::sleep(step);
             }
             _ => {
                 let _ = child.kill();
@@ -55,6 +80,9 @@ pub fn run(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>, &'static s
             }
         }
     };
+    if let Some(handle) = writer {
+        let _ = handle.join();
+    }
     let (read, bytes) = reader.join().map_err(|_| "git-output-error")?;
     read.map_err(|_| "git-output-error")?;
     if bytes.len() > max {
@@ -263,22 +291,93 @@ impl Git {
         }
         Ok(blobs)
     }
-    pub fn blob(&self, oid: &str) -> Result<Option<Vec<u8>>, &'static str> {
-        let size = run(&self.root, &["cat-file", "-s", oid], 64)?;
-        let size: u64 = std::str::from_utf8(&size)
-            .map_err(|_| "git-invalid-size")?
-            .trim()
-            .parse()
-            .map_err(|_| "git-invalid-size")?;
-        if size > crate::model::MAX_FILE_BYTES {
-            return Ok(None);
+    pub fn read_blobs(
+        &self,
+        oids: &[&str],
+    ) -> Result<HashMap<String, Option<Vec<u8>>>, &'static str> {
+        let unique: BTreeSet<&str> = oids.iter().copied().collect();
+        let mut out = HashMap::with_capacity(unique.len());
+        if unique.is_empty() {
+            return Ok(out);
         }
-        run(
+        let mut check_input = String::with_capacity(unique.len() * 42);
+        for oid in &unique {
+            if !valid_oid(oid) {
+                return Err("git-invalid-oid");
+            }
+            check_input.push_str(oid);
+            check_input.push('\n');
+        }
+        let check_bytes = run_with_stdin(
             &self.root,
-            &["cat-file", "blob", oid],
-            crate::model::MAX_FILE_BYTES as usize,
-        )
-        .map(Some)
+            &["cat-file", "--batch-check"],
+            Some(check_input.as_bytes()),
+            unique.len() * 128 + 1024,
+        )?;
+        let check_text = std::str::from_utf8(&check_bytes).map_err(|_| "git-invalid-size")?;
+        let mut to_fetch: Vec<(String, usize)> = Vec::new();
+        for line in check_text.lines() {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() != 3 || parts[1] != "blob" {
+                return Err("git-invalid-size");
+            }
+            let size: u64 = parts[2].parse().map_err(|_| "git-invalid-size")?;
+            if size > crate::model::MAX_FILE_BYTES {
+                out.insert(parts[0].to_owned(), None);
+            } else {
+                to_fetch.push((parts[0].to_owned(), size as usize));
+            }
+        }
+        const CHUNK_BUDGET: usize = 24 * 1024 * 1024;
+        let mut start = 0;
+        while start < to_fetch.len() {
+            let mut batch_input = String::new();
+            let mut expected_max = 0usize;
+            let mut end = start;
+            while end < to_fetch.len() {
+                let (oid, size) = &to_fetch[end];
+                let entry_cost = size + 128;
+                if end > start && expected_max + entry_cost > CHUNK_BUDGET {
+                    break;
+                }
+                batch_input.push_str(oid);
+                batch_input.push('\n');
+                expected_max += entry_cost;
+                end += 1;
+            }
+            let bytes = run_with_stdin(
+                &self.root,
+                &["cat-file", "--batch"],
+                Some(batch_input.as_bytes()),
+                expected_max + 4096,
+            )?;
+            let mut pos = 0;
+            while pos < bytes.len() {
+                let nl = bytes[pos..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .ok_or("git-blob-read-error")?;
+                let header = std::str::from_utf8(&bytes[pos..pos + nl])
+                    .map_err(|_| "git-blob-read-error")?
+                    .trim_end_matches('\r');
+                pos += nl + 1;
+                let parts: Vec<_> = header.split_whitespace().collect();
+                if parts.len() != 3 || parts[1] != "blob" {
+                    return Err("git-blob-read-error");
+                }
+                let size: usize = parts[2].parse().map_err(|_| "git-blob-read-error")?;
+                if pos + size > bytes.len() {
+                    return Err("git-blob-read-error");
+                }
+                out.insert(parts[0].to_owned(), Some(bytes[pos..pos + size].to_vec()));
+                pos += size;
+                if bytes.get(pos) == Some(&b'\n') {
+                    pos += 1;
+                }
+            }
+            start = end;
+        }
+        Ok(out)
     }
 }
 
