@@ -31,7 +31,7 @@ History scanning defaults to HEAD and its ancestors. Add --all-refs with --histo
 
 ## Detection
 
-Secret rules include private-key headers, GitHub/OpenAI/Anthropic/Hugging Face/Groq/Slack/Stripe/npm/SendGrid/Telegram/Resend tokens, AWS access-key IDs, Google API-key formats, JWTs, Bearer tokens, `NEXT_PUBLIC_*`/`VITE_*`/`REACT_APP_*`/`NUXT_PUBLIC_*` client-exposed secrets, hardcoded passwords/API tokens/JWT signing secrets (with Shannon-entropy noise filtering), credential-bearing connection URLs and JSON service-account markers.
+Secret rules include private-key headers, GitHub/OpenAI/Anthropic/Hugging Face/Groq/Slack/Discord/Stripe/npm/SendGrid/Telegram/Resend tokens and webhooks, AWS access-key IDs and secret assignments, Google API-key formats, JWTs, Bearer tokens, `NEXT_PUBLIC_*`/`VITE_*`/`REACT_APP_*`/`NUXT_PUBLIC_*` client-exposed secrets, hardcoded passwords/API tokens/JWT signing secrets (with Shannon-entropy noise filtering), credential-bearing connection URLs and JSON service-account markers.
 
 Sensitive-file rules include `.env`, private-key files, certificate stores, Terraform state and selected credential/package-manager files. Example environment files are still content-scanned. A filename match alone does not prove that credentials are present.
 

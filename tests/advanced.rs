@@ -665,3 +665,47 @@ fn rules_subcommand_lists_builtin_and_custom_rules_without_patterns() {
             .any(|r| r["id"] == "custom-demo-token" && r["custom"] == true)
     );
 }
+
+#[test]
+fn webhook_stripe_aws_secret_and_sensitive_file_rules_detect_and_redact() {
+    let dir = tempdir().unwrap();
+    let aws_secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    let stripe_wh = format!("whsec_{}", "AbCdEf123456".repeat(3));
+    let slack_wh = format!(
+        "https://hooks.slack.com/services/{}/{}/{}",
+        "T00000001", "B00000002", "xYzAbCdEfGhIjKlMnOpQrStU"
+    );
+    let discord_wh = format!(
+        "https://discord.com/api/webhooks/123456789012345678/{}",
+        "aB3dE5fG7hJ9kL1mN2pQ".repeat(3) + "WxYz1234"
+    );
+    fs::write(
+        dir.path().join(".env"),
+        format!("AWS_SECRET_ACCESS_KEY={aws_secret}\n{stripe_wh}\n{slack_wh}\n{discord_wh}\n"),
+    )
+    .unwrap();
+    fs::write(dir.path().join(".netrc"), "machine example.invalid").unwrap();
+    let result = run(dir.path(), &["--json", "--fail-on-findings"]);
+    assert_eq!(result.status.code(), Some(1));
+    let raw = String::from_utf8(result.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let rules: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule"].as_str().unwrap())
+        .collect();
+    for expected in [
+        "aws-secret-key",
+        "stripe-webhook-secret",
+        "slack-webhook",
+        "discord-webhook",
+        "sensitive-file",
+        "environment-file",
+    ] {
+        assert!(rules.contains(&expected), "missing rule {expected}");
+    }
+    for val in [aws_secret, &stripe_wh, &slack_wh, &discord_wh] {
+        assert!(!raw.contains(val), "leaked {val}");
+    }
+}

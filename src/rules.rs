@@ -35,9 +35,13 @@ pub fn rules() -> Vec<Rule> {
         ("private-key", "high", "high", "Remove and rotate the private key.", "Private-key header found; this may also be an example or incomplete key.", r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----", false),
         ("github-token", "high", "high", "Review and rotate the token.", "Matches a GitHub token format; token validity has not been verified.", r"\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{40,255})\b", false),
         ("aws-access-key", "high", "high", "Review the associated AWS credentials.", "Matches an AWS access-key ID format; the ID alone does not grant access.", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", false),
+        ("aws-secret-key", "high", "high", "Revoke and rotate the AWS secret access key immediately.", "Matches an explicit AWS_SECRET_ACCESS_KEY assignment with a 40-character key.", r#"(?i)\baws_secret_access_key\b["']?\s*[:=]\s*["']?(?P<secret>[A-Za-z0-9/+=]{40})\b"#, false),
         ("google-api-key", "high", "high", "Review the key and its service restrictions.", "Google API key format found; validity and access scope have not been verified.", r"\bAIza[A-Za-z0-9_-]{35}\b", false),
         ("slack-token", "high", "high", "Review and rotate the Slack token.", "A value resembling a Slack token was found.", r"\bxox[baprs]-[A-Za-z0-9-]{20,255}\b", false),
+        ("slack-webhook", "high", "high", "Rotate the Slack incoming webhook URL and move it to secrets.", "Matches a Slack incoming webhook URL.", r"https://hooks\.slack\.com/services/T[A-Z0-9]{8,}/B[A-Z0-9]{8,}/[A-Za-z0-9]{20,}\b", false),
+        ("discord-webhook", "high", "high", "Regenerate the Discord webhook URL and move it to secrets.", "Matches a Discord webhook URL.", r"https://discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_-]{60,80}\b", false),
         ("stripe-secret", "high", "high", "Review and rotate the Stripe secret key.", "Stripe secret/restricted key format found; test keys are also reported.", r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,255}\b", false),
+        ("stripe-webhook-secret", "high", "high", "Rotate the Stripe webhook signing secret.", "Matches a Stripe webhook signing secret format.", r"\bwhsec_[A-Za-z0-9]{24,255}\b", false),
         ("npm-token", "high", "high", "Review and rotate the npm access token.", "An npm access-token format was found.", r"\bnpm_[A-Za-z0-9]{36,255}\b", false),
         ("openai-api-key", "high", "high", "Review and revoke the OpenAI API key.", "Matches an OpenAI API key format; token validity has not been verified.", r"\b(?:sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,255}|sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20})\b", false),
         ("anthropic-api-key", "high", "high", "Review and revoke the Anthropic API key.", "Matches an Anthropic API key format; token validity has not been verified.", r"\bsk-ant-(?:api\d{2}|admin\d{2})-[A-Za-z0-9_-]{20,255}\b", false),
@@ -241,10 +245,15 @@ pub fn scan_name(location: &Location<'_>, report: &mut Report, config: &Config) 
     } else if [
         "id_rsa",
         "id_ed25519",
+        "id_ecdsa",
         "credentials.json",
         "service-account.json",
         ".npmrc",
         ".pypirc",
+        ".netrc",
+        ".htpasswd",
+        ".dockercfg",
+        "kubeconfig",
     ]
     .contains(&name.as_str())
         || [".p12", ".pfx", ".key", ".tfstate"]
@@ -336,7 +345,7 @@ pub fn scan_content(
             {
                 continue;
             }
-            if rule.id == "bearer-token"
+            if matches!(rule.id.as_str(), "bearer-token" | "aws-secret-key")
                 && capture
                     .get(1)
                     .is_some_and(|m| placeholder(m.as_str()) || shannon_entropy(m.as_str()) < 3.0)
