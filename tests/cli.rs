@@ -525,6 +525,33 @@ fn workflow_rules_only_apply_to_workflow_paths() {
 }
 
 #[test]
+fn min_severity_filters_findings_and_fail_on_findings_threshold() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("Dockerfile"),
+        "FROM alpine:latest\nUSER root\n",
+    )
+    .unwrap();
+    let pass_high = scan_args(
+        dir.path(),
+        &["--min-severity", "high", "--json", "--fail-on-findings"],
+    );
+    assert_eq!(pass_high.status.code(), Some(0));
+    let high_report = json_output(&pass_high);
+    assert_eq!(high_report["findings"].as_array().unwrap().len(), 0);
+    assert_eq!(high_report["findings_filtered"], true);
+
+    let fail_medium = scan_args(
+        dir.path(),
+        &["--min-severity", "medium", "--json", "--fail-on-findings"],
+    );
+    assert_eq!(fail_medium.status.code(), Some(1));
+    let medium_report = json_output(&fail_medium);
+    assert_eq!(medium_report["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(medium_report["findings"][0]["rule"], "docker-root-user");
+}
+
+#[test]
 fn markdown_format_escapes_table_cells_and_never_leaks_secrets() {
     let dir = tempdir().unwrap();
     fs::write(

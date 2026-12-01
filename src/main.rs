@@ -41,6 +41,30 @@ enum Format {
     Markdown,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum MinSeverity {
+    Low,
+    Medium,
+    High,
+}
+
+impl MinSeverity {
+    fn rank(value: &str) -> u8 {
+        match value {
+            "high" => 3,
+            "medium" => 2,
+            _ => 1,
+        }
+    }
+    fn threshold(self) -> u8 {
+        match self {
+            Self::Low => 1,
+            Self::Medium => 2,
+            Self::High => 3,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Inspect a saved JSON report; interactive explorer or filtered JSON
@@ -149,6 +173,9 @@ enum Command {
         /// Skip files ignored by Git (.gitignore) during working-tree scans
         #[arg(long)]
         respect_gitignore: bool,
+        /// Minimum severity to report and trigger --fail-on-findings
+        #[arg(long, value_enum, conflicts_with = "save_baseline")]
+        min_severity: Option<MinSeverity>,
     },
 }
 
@@ -226,6 +253,7 @@ fn main() -> ExitCode {
         output,
         strict_coverage,
         respect_gitignore,
+        min_severity,
     } = command
     else {
         unreachable!()
@@ -281,6 +309,15 @@ fn main() -> ExitCode {
         report
             .findings
             .retain(|finding| finding.baseline_status == "new");
+    }
+    if let Some(min) = min_severity
+        && min != MinSeverity::Low
+    {
+        report.findings_filtered = true;
+        let threshold = min.threshold();
+        report
+            .findings
+            .retain(|finding| MinSeverity::rank(&finding.severity) >= threshold);
     }
     let format = if json { Format::Json } else { format };
     if let Some(path) = output {

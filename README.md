@@ -103,6 +103,9 @@ repora scan . --history --all-refs --max-commits 100
 repora scan . --inventory --json
 repora scan . --dependencies --json
 
+# Filter by minimum priority (low / medium / high).
+repora scan . --min-severity high --fail-on-findings
+
 # Save reports; existing files are never overwritten.
 repora scan . --json --output report.json
 repora scan . --format sarif --output report.sarif
