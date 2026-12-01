@@ -79,7 +79,7 @@ Use **↑ / ↓** and **Enter**, or **1–9**, in the workspace. **Q**, **Esc** 
 | Dependencies | Offline locked-package inventory; optional OSV advisory checks |
 | Review | Interactive explorer with search, priority, rule, filename and new-finding filters |
 | Baselines | Compare redacted-context fingerprints and focus on new findings |
-| Reports | Text, JSON, SARIF 2.1.0 and standalone searchable HTML |
+| Reports | Text, JSON, SARIF 2.1.0, Markdown and standalone searchable HTML |
 | Policy | `repora.toml` exclusions, expiring exceptions, inline `repora:ignore` comments and custom regex rules |
 | Diagnostics & Setup | `repora init` starter config/hook/CI generator and `repora doctor` environment checks |
 
@@ -107,6 +107,7 @@ repora scan . --dependencies --json
 repora scan . --json --output report.json
 repora scan . --format sarif --output report.sarif
 repora scan . --format html --output report.html
+repora scan . --format markdown --output report.md
 
 # Open or filter an existing JSON report.
 repora review report.json

@@ -525,6 +525,22 @@ fn workflow_rules_only_apply_to_workflow_paths() {
 }
 
 #[test]
+fn markdown_format_escapes_table_cells_and_never_leaks_secrets() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("pipe|name.txt"),
+        "password=mustNeverLeakMarkdown",
+    )
+    .unwrap();
+    let out = scan_args(dir.path(), &["--format", "markdown", "--fail-on-findings"]);
+    assert_eq!(out.status.code(), Some(1));
+    let md = String::from_utf8(out.stdout).unwrap();
+    assert!(md.contains("## REPORA Repository Review"));
+    assert!(md.contains("pipe\\|name.txt"));
+    assert!(!md.contains("mustNeverLeakMarkdown"));
+}
+
+#[test]
 fn repora_toml_takes_precedence_over_legacy_config() {
     let dir = tempdir().unwrap();
     fs::write(

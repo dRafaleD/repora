@@ -374,7 +374,7 @@ pub fn run(mut root: PathBuf, p: Presentation) -> ExitCode {
         "Scan changed files",
         "Check dependencies · OSV online",
         "Change repository folder",
-        "Save last report · JSON / SARIF / HTML",
+        "Save last report · JSON / SARIF / HTML / Markdown",
         "Review tools · findings / baseline / doctor / help",
         "Exit",
     ];
@@ -416,20 +416,27 @@ pub fn run(mut root: PathBuf, p: Presentation) -> ExitCode {
                     println!("\n  Run a scan first.\n");
                     continue;
                 };
-                let Some(format) = prompt("Report format (json / sarif / html)", Some("json"), &p)?
+                let Some(format) = prompt(
+                    "Report format (json / sarif / html / markdown)",
+                    Some("json"),
+                    &p,
+                )?
                 else {
                     break;
                 };
-                if !["json", "sarif", "html"].contains(&format.as_str()) {
-                    println!("  Choose json, sarif or html.\n");
+                if !["json", "sarif", "html", "markdown"].contains(&format.as_str()) {
+                    println!("  Choose json, sarif, html or markdown.\n");
                     continue;
                 }
-                let name = format!("repora-report.{format}");
+                let ext = if format == "markdown" { "md" } else { &format };
+                let name = format!("repora-report.{ext}");
                 let Some(path) = prompt("Output file", Some(&name), &p)? else {
                     break;
                 };
                 let text = if format == "html" {
                     Ok(crate::html::render(report))
+                } else if format == "markdown" {
+                    Ok(output::markdown(report))
                 } else if format == "json" {
                     serde_json::to_string_pretty(report)
                 } else {

@@ -38,6 +38,7 @@ enum Format {
     Json,
     Sarif,
     Html,
+    Markdown,
 }
 
 #[derive(Subcommand)]
@@ -139,7 +140,7 @@ enum Command {
         /// Save a complete scan as a baseline (never overwrites an existing file)
         #[arg(long)]
         save_baseline: Option<PathBuf>,
-        /// Save JSON/SARIF/HTML output to a new file (text is not supported)
+        /// Save JSON/SARIF/HTML/Markdown output to a new file (text is not supported)
         #[arg(long)]
         output: Option<PathBuf>,
         /// Treat skipped binary/non-UTF-8 files as incomplete coverage (exit code 2)
@@ -288,8 +289,9 @@ fn main() -> ExitCode {
             Format::Json => serde_json::to_string_pretty(&report).unwrap(),
             Format::Sarif => serde_json::to_string_pretty(&output::sarif(&report)).unwrap(),
             Format::Html => html::render(&report),
+            Format::Markdown => output::markdown(&report),
             Format::Text => {
-                eprintln!("Use --json or --format json/sarif/html with --output");
+                eprintln!("Use --json or --format json/sarif/html/markdown with --output");
                 return ExitCode::from(2);
             }
         };
@@ -315,6 +317,7 @@ fn main() -> ExitCode {
             ),
             Format::Text => ui::report(&report, &presentation),
             Format::Html => println!("{}", html::render(&report)),
+            Format::Markdown => print!("{}", output::markdown(&report)),
         }
     }
     if !report.complete {

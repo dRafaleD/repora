@@ -80,6 +80,86 @@ pub fn text(report: &Report) {
     println!("Findings require review; no findings is not a security guarantee.");
 }
 
+fn md_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('`', "\\`")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace(['\r', '\n'], " ")
+}
+
+pub fn markdown(report: &Report) -> String {
+    let high = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "high")
+        .count();
+    let medium = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "medium")
+        .count();
+    let low = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "low")
+        .count();
+    let status = if !report.complete {
+        "Incomplete scan (coverage errors or limits encountered)"
+    } else if report.findings.is_empty() {
+        "No findings in defined scan scope"
+    } else {
+        "Review required"
+    };
+    let mut out = format!(
+        "## REPORA Repository Review\n\n**Status:** {status} · **Version:** `{}`\n\n| Metric | Value |\n|---|---|\n| Files/versions scanned | {} |\n| Findings | {} ({high} high, {medium} medium, {low} low) |\n| Exceptions | {} |\n| Files skipped | {} |\n| Mode / Git | {} / {} |\n| Complete | {} |\n",
+        env!("CARGO_PKG_VERSION"),
+        report.scanned_files,
+        report.findings.len(),
+        report.suppressed.len(),
+        report.skipped_files,
+        md_escape(&report.mode),
+        md_escape(&report.git),
+        report.complete
+    );
+    if let Some(baseline) = &report.baseline {
+        out.push_str(&format!(
+            "\n**Baseline:** {} new / {} existing / resolved `{:?}`\n",
+            baseline.new, baseline.existing, baseline.resolved
+        ));
+    }
+    if !report.findings.is_empty() {
+        out.push_str("\n### Findings\n\n| Severity | Rule | Location | Source | Guidance |\n|---|---|---|---|---|\n");
+        for finding in &report.findings {
+            let line = finding.line.map(|n| format!(":{n}")).unwrap_or_default();
+            out.push_str(&format!(
+                "| `{}` | `{}` | `{}{}` | {} ({}) | {} |\n",
+                md_escape(&finding.severity),
+                md_escape(&finding.rule),
+                md_escape(&finding.path),
+                line,
+                md_escape(&finding.source),
+                md_escape(&finding.git_status),
+                md_escape(&finding.message),
+            ));
+        }
+    }
+    if !report.expired_exceptions.is_empty() {
+        out.push_str("\n### Expired Exceptions\n\n");
+        for exc in &report.expired_exceptions {
+            out.push_str(&format!(
+                "- `{}` on `{}` expired `{}`\n",
+                md_escape(&exc.rule),
+                md_escape(&exc.path),
+                md_escape(&exc.expires)
+            ));
+        }
+    }
+    out.push_str("\n> Findings require review; no findings is not a security guarantee. Detected secret values and source excerpts are omitted.\n");
+    out
+}
+
 pub fn metadata(report: &Report) {
     if report.dependency_status != "not-requested" {
         println!(
