@@ -112,8 +112,9 @@ repora scan . --format html --output report.html
 repora review report.json
 repora review report.json --severity high --json
 
-# Local diagnostics and full command help.
+# Local diagnostics, rule catalog, and full command help.
 repora doctor
+repora rules
 repora scan --help
 ```
 

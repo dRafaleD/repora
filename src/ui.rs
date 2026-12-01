@@ -461,6 +461,8 @@ pub fn run(mut root: PathBuf, p: Presentation) -> ExitCode {
                     "Offline dependency inventory",
                     "Doctor",
                     "Help",
+                    "List rules",
+                    "Initialize repora.toml",
                     "Back",
                 ];
                 let Some(tool) = choose(&tools, &p)? else {
@@ -544,8 +546,14 @@ pub fn run(mut root: PathBuf, p: Presentation) -> ExitCode {
                         crate::diagnostics::doctor(&root, false, &p);
                     }
                     5 => println!(
-                        "\n  repora                         Menu\n  repora scan PATH               Scan files\n  repora scan PATH --history      Scan history\n  repora scan PATH --staged       Scan index contents\n  repora scan PATH --changed HEAD Changed files\n  repora scan PATH --dependencies OSV package check\n  repora scan PATH --json         JSON report\n  repora scan PATH --format sarif SARIF report\n  repora --no-animation           Skip startup animation\n  repora --no-color               Disable colors\n"
+                        "\n  repora                         Menu\n  repora init                    Create starter repora.toml\n  repora rules                   List built-in and custom rules\n  repora scan PATH               Scan files\n  repora scan PATH --history      Scan history\n  repora scan PATH --staged       Scan index contents\n  repora scan PATH --changed HEAD Changed files\n  repora scan PATH --dependencies OSV package check\n  repora scan PATH --json         JSON report\n  repora scan PATH --format sarif SARIF report\n  repora --no-animation           Skip startup animation\n  repora --no-color               Disable colors\n"
                     ),
+                    6 => {
+                        crate::diagnostics::list_rules(&root, None, false);
+                    }
+                    7 => {
+                        crate::diagnostics::init(&root, false, false, false);
+                    }
                     _ => {}
                 }
                 continue;

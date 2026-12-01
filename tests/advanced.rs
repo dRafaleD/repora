@@ -629,3 +629,39 @@ fn history_diff_tree_scans_merge_commits_and_subsequent_edits() {
     assert_eq!(report["findings"][0]["path"], "feature.txt");
     assert_eq!(report["findings"][0]["source"], "history");
 }
+
+#[test]
+fn rules_subcommand_lists_builtin_and_custom_rules_without_patterns() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("repora.toml"),
+        "disabled_rules=['docker-latest-tag']\n[[custom_rules]]\nid='custom-demo-token'\npattern='DEMO_[0-9]{10}'\nmessage='Review demo token.'\nexplanation='Synthetic custom rule.'\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_repora"))
+        .arg("rules")
+        .arg(dir.path())
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let raw = String::from_utf8(out.stdout).unwrap();
+    assert!(!raw.contains("DEMO_[0-9]{10}"));
+    let list: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let items = list.as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|r| r["id"] == "openai-api-key" && r["disabled"] == false)
+    );
+    assert!(
+        items
+            .iter()
+            .any(|r| r["id"] == "docker-latest-tag" && r["disabled"] == true)
+    );
+    assert!(
+        items
+            .iter()
+            .any(|r| r["id"] == "custom-demo-token" && r["custom"] == true)
+    );
+}

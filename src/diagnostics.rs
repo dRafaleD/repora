@@ -276,6 +276,130 @@ pub fn init(root: &Path, hook: bool, ci: bool, force: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[derive(Serialize)]
+struct RuleInfo {
+    id: String,
+    severity: String,
+    confidence: String,
+    scope: String,
+    custom: bool,
+    disabled: bool,
+    message: String,
+    explanation: String,
+}
+
+fn rule_scope(rule: &crate::rules::Rule) -> &'static str {
+    if rule.id.starts_with("workflow-") {
+        "github-workflows"
+    } else if rule.id.starts_with("docker-") {
+        "dockerfile"
+    } else if rule.config_only {
+        "config-and-code"
+    } else {
+        "all-utf8-files"
+    }
+}
+
+pub fn list_rules(root: &Path, explicit_config: Option<&Path>, json: bool) -> ExitCode {
+    let config_root = if root.is_file() {
+        root.parent().unwrap_or(Path::new("."))
+    } else {
+        root
+    };
+    let config = match Config::load(config_root, explicit_config) {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("Rules error: {err}.");
+            return ExitCode::from(2);
+        }
+    };
+    let mut entries: Vec<RuleInfo> = crate::rules::rules()
+        .into_iter()
+        .map(|rule| {
+            let scope = rule_scope(&rule).to_owned();
+            let disabled = config.disabled_rules.contains(&rule.id);
+            RuleInfo {
+                id: rule.id,
+                severity: rule.severity,
+                confidence: rule.confidence,
+                scope,
+                custom: false,
+                disabled,
+                message: rule.message,
+                explanation: rule.explanation,
+            }
+        })
+        .collect();
+    for (id, severity, confidence, scope, message, explanation) in [
+        (
+            "environment-file",
+            "medium",
+            "low",
+            "filename",
+            "Review file contents and Git status; remove credentials from version control.",
+            "Detects .env and environment files excluding template/example files.",
+        ),
+        (
+            "sensitive-file",
+            "medium",
+            "low",
+            "filename",
+            "Review file contents and Git status; remove credentials from version control.",
+            "Detects private key stores, credential files and Terraform state filenames.",
+        ),
+        (
+            "vulnerable-dependency",
+            "medium",
+            "high",
+            "lockfile-osv",
+            "Upgrade or review the affected package version.",
+            "Reported when --dependencies finds an OSV advisory for a locked public package.",
+        ),
+    ] {
+        entries.push(RuleInfo {
+            id: id.into(),
+            severity: severity.into(),
+            confidence: confidence.into(),
+            scope: scope.into(),
+            custom: false,
+            disabled: config.disabled_rules.iter().any(|d| d == id),
+            message: message.into(),
+            explanation: explanation.into(),
+        });
+    }
+    for rule in &config.custom_rules {
+        entries.push(RuleInfo {
+            id: rule.id.clone(),
+            severity: rule.severity.clone(),
+            confidence: rule.confidence.clone(),
+            scope: if rule.path_filter.is_some() {
+                "custom-path-glob".into()
+            } else {
+                "all-utf8-files".into()
+            },
+            custom: true,
+            disabled: config.disabled_rules.contains(&rule.id),
+            message: rule.message.clone(),
+            explanation: rule.explanation.clone(),
+        });
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&entries).unwrap());
+    } else {
+        println!("REPORA / RULES ({} total)\n", entries.len());
+        for entry in &entries {
+            let status = if entry.disabled { " [disabled]" } else { "" };
+            let custom = if entry.custom { " [custom]" } else { "" };
+            println!(
+                "[{:<6} / conf:{:<6}] {:<28} ({}){}{}",
+                entry.severity, entry.confidence, entry.id, entry.scope, custom, status
+            );
+            println!("  {}", entry.message);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 pub fn update(source: Option<&Path>) -> ExitCode {
     let Some(source) = source else {
         println!(

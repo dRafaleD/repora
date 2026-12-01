@@ -79,6 +79,15 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// List built-in and configured review rules
+    Rules {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Prepare an update from an explicitly provided local source directory
     Update {
         #[arg(long)]
@@ -181,6 +190,9 @@ fn main() -> ExitCode {
             force,
         }) => {
             return diagnostics::init(&path, hook, ci, force);
+        }
+        Some(Command::Rules { path, config, json }) => {
+            return diagnostics::list_rules(&path, config.as_deref(), json);
         }
         Some(Command::Update { source }) => return diagnostics::update(source.as_deref()),
         Some(Command::Ui { path }) => return ui::run(path, presentation),
