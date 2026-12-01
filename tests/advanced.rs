@@ -363,12 +363,18 @@ fn doctor_and_update_validate_local_state_without_network_or_installation() {
         .output()
         .unwrap();
     assert_eq!(doctor.status.code(), Some(0));
+    assert!(json(&doctor).as_array().unwrap().iter().any(|check| {
+        check["name"] == "configuration"
+            && check["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("defaults"))
+    }));
     assert!(
         json(&doctor)
             .as_array()
             .unwrap()
             .iter()
-            .any(|check| check["name"] == "configuration")
+            .any(|check| check["name"] == "pre-commit-hook")
     );
     let missing = Command::new(env!("CARGO_BIN_EXE_repora"))
         .arg("doctor")

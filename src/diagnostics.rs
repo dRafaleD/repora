@@ -91,16 +91,25 @@ pub fn doctor(root: &Path, json: bool, _p: &Presentation) -> ExitCode {
     } else {
         root
     };
+    let primary_cfg = config_root.join("repora.toml");
+    let legacy_cfg = config_root.join("guvenlikbakici.toml");
+    let (cfg_source, legacy_only) = if primary_cfg.exists() {
+        ("repora.toml", false)
+    } else if legacy_cfg.exists() {
+        ("guvenlikbakici.toml (legacy)", true)
+    } else {
+        ("defaults (no repora.toml)", false)
+    };
     match Config::load(config_root, None) {
         Ok(config) => checks.push(Check {
             name: "configuration",
-            status: if config.expired_exceptions.is_empty() {
-                "ok"
-            } else {
+            status: if !config.expired_exceptions.is_empty() || legacy_only {
                 "warning"
+            } else {
+                "ok"
             },
             detail: format!(
-                "{} custom rules, {} expired exceptions",
+                "{cfg_source}; {} custom rules, {} expired exceptions",
                 config.custom_rules.len(),
                 config.expired_exceptions.len()
             ),
@@ -111,6 +120,18 @@ pub fn doctor(root: &Path, json: bool, _p: &Presentation) -> ExitCode {
             detail: err.into(),
         }),
     };
+    let has_hook = config_root.join(".githooks/pre-commit").exists()
+        || config_root.join(".git/hooks/pre-commit").exists();
+    checks.push(Check {
+        name: "pre-commit-hook",
+        status: if has_hook { "ok" } else { "warning" },
+        detail: if has_hook {
+            "Pre-commit hook file present"
+        } else {
+            "No pre-commit hook detected; run repora init --hook"
+        }
+        .into(),
+    });
     let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let git_version = git::run(&directory, &["--version"], 4096)
         .ok()
