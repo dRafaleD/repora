@@ -527,7 +527,7 @@ fn inline_repora_ignore_suppresses_with_audit_trail() {
     let second = secret("api_key", "syntheticInlineTwo456");
     let third = secret("secret_key", "syntheticActiveThree789");
     fs::write(
-        dir.path().join("app.env"),
+        dir.path().join("app.conf"),
         format!(
             "{first} # repora:ignore hardcoded-secret -- synthetic test value\n# repora:ignore\n{second}\n{third}\n"
         ),
@@ -714,4 +714,40 @@ fn webhook_stripe_aws_secret_and_sensitive_file_rules_detect_and_redact() {
     for val in [aws_secret, &stripe_wh, &slack_wh, &discord_wh] {
         assert!(!raw.contains(val), "leaked {val}");
     }
+}
+
+#[test]
+fn utf8_bom_and_unquoted_code_expressions_are_handled_accurately() {
+    let dir = tempdir().unwrap();
+    // Leading UTF-8 BOM must not defeat line-1 rules or lockfile/requirements parsing.
+    let next_public = format!(
+        "\u{FEFF}NEXT_PUBLIC_{}={}\n",
+        "SERVICE_ROLE_KEY", "sUp3rR4nd0mBomClientLeak"
+    );
+    fs::write(dir.path().join("prod.env"), next_public).unwrap();
+    fs::write(
+        dir.path().join("requirements.txt"),
+        "\u{FEFF}flask==2.3.3\nrequests==2.31.0\n",
+    )
+    .unwrap();
+    // Unquoted function calls and dotted member expressions must not false-positive.
+    fs::write(
+        dir.path().join("client.js"),
+        "const headers = { 'x-apikey': apiKey.trim(), clientSecret: settings.clientSecret, access_token: env::TOKEN };\n",
+    )
+    .unwrap();
+    let result = run(dir.path(), &["--inventory", "--json"]);
+    assert_eq!(result.status.code(), Some(0));
+    let report = json(&result);
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["dependencies"].as_array().unwrap().len(), 2);
+    let rules: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule"].as_str().unwrap())
+        .collect();
+    assert!(rules.contains(&"client-exposed-secret"));
+    assert!(rules.contains(&"environment-file"));
+    assert!(!rules.contains(&"hardcoded-secret"));
 }

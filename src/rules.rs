@@ -166,6 +166,28 @@ fn inline_ignore(lines: &[&str], line_number: usize, rule_id: &str) -> Option<St
     None
 }
 
+fn code_expression(capture: &regex::Captures<'_>) -> bool {
+    let (Some(full), Some(val)) = (capture.get(0), capture.get(1)) else {
+        return false;
+    };
+    let prefix = &full.as_str()[..val.start().saturating_sub(full.start())];
+    if prefix.ends_with(['"', '\'', '`']) {
+        return false;
+    }
+    let text = val.as_str();
+    if text.contains('(') || text.ends_with(')') || text.contains("::") || text.contains("->") {
+        return true;
+    }
+    text.contains('.')
+        && text
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'$')
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._$[]".contains(&b))
+}
+
 fn placeholder(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     // Only recognizable placeholders, not arbitrary substrings in real secrets.
@@ -240,6 +262,10 @@ pub fn scan_name(location: &Location<'_>, report: &mut Report, config: &Config) 
     let rule = if name == ".env"
         || (name.starts_with(".env.")
             && ![".env.example", ".env.template", ".env.sample"].contains(&name.as_str()))
+        || (name.ends_with(".env")
+            && !["example", "template", "sample"]
+                .iter()
+                .any(|w| name.contains(w)))
     {
         "environment-file"
     } else if [
@@ -339,9 +365,10 @@ pub fn scan_content(
             if matches!(
                 rule.id.as_str(),
                 "hardcoded-secret" | "client-exposed-secret"
-            ) && capture
-                .get(1)
-                .is_some_and(|m| placeholder(m.as_str()) || shannon_entropy(m.as_str()) < 2.0)
+            ) && (code_expression(&capture)
+                || capture
+                    .get(1)
+                    .is_some_and(|m| placeholder(m.as_str()) || shannon_entropy(m.as_str()) < 2.0))
             {
                 continue;
             }

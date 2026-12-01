@@ -561,7 +561,9 @@ fn analyze(
         return;
     }
     let content = match std::str::from_utf8(bytes) {
-        Ok(content) if !content.contains('\0') => content,
+        Ok(content) if !content.contains('\0') => {
+            content.strip_prefix('\u{FEFF}').unwrap_or(content)
+        }
         _ => {
             report.skip_binary(location.path, location.source, strict_coverage);
             return;
