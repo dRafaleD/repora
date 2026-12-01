@@ -116,7 +116,7 @@ fn parse_inline_directive(text: &str, rule_id: &str) -> Option<String> {
     };
     let targets: Vec<&str> = targets_part
         .split(|c: char| c == ',' || c.is_whitespace())
-        .map(|s| s.trim())
+        .map(str::trim)
         .filter(|s| {
             !s.is_empty()
                 && s.bytes()
@@ -140,10 +140,10 @@ fn parse_inline_directive(text: &str, rule_id: &str) -> Option<String> {
                 .take(200)
                 .collect::<String>()
         });
-    Some(match detail {
-        Some(reason) if !reason.is_empty() => format!("inline repora:ignore: {reason}"),
-        _ => "inline repora:ignore".into(),
-    })
+    Some(detail.map_or_else(
+        || "inline repora:ignore".into(),
+        |reason| format!("inline repora:ignore: {reason}"),
+    ))
 }
 
 fn inline_ignore(lines: &[&str], line_number: usize, rule_id: &str) -> Option<String> {
@@ -323,7 +323,7 @@ pub fn scan_content(
             .rsplit('/')
             .next()
             .is_some_and(|name| name.starts_with(".env"));
-    let lines: Vec<&str> = content.lines().collect();
+    let source_lines: Vec<&str> = content.lines().collect();
     let mut seen = BTreeSet::new();
     let mut redacted = std::collections::BTreeMap::<usize, String>::new();
     let mut occurrences = std::collections::BTreeMap::<(String, String), usize>::new();
@@ -423,7 +423,7 @@ pub fn scan_content(
                     &count.to_string(),
                 ]);
                 *count += 1;
-                let inline = inline_ignore(&lines, line, &rule.id);
+                let inline = inline_ignore(&source_lines, line, &rule.id);
                 report.add_with_inline(finding, config, inline);
             }
             if report.stop_if_limited() {

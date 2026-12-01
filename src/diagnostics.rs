@@ -87,7 +87,7 @@ pub fn doctor(root: &Path, json: bool, _p: &Presentation) -> ExitCode {
         .into(),
     });
     let config_root = if root.is_file() {
-        root.parent().unwrap_or(Path::new("."))
+        root.parent().unwrap_or_else(|| Path::new("."))
     } else {
         root
     };
@@ -202,7 +202,7 @@ strict_coverage = false
 # expires = "2027-12-31"
 "#;
 
-const STARTER_WORKFLOW: &str = r#"name: REPORA Security Scan
+const STARTER_WORKFLOW: &str = r"name: REPORA Security Scan
 
 on:
   push:
@@ -232,7 +232,7 @@ jobs:
           path: reports/repora.sarif
           if-no-files-found: ignore
           retention-days: 7
-"#;
+";
 
 pub fn init(root: &Path, hook: bool, ci: bool, force: bool) -> ExitCode {
     if !root.is_dir() {
@@ -323,7 +323,7 @@ fn rule_scope(rule: &crate::rules::Rule) -> &'static str {
 
 pub fn list_rules(root: &Path, explicit_config: Option<&Path>, json: bool) -> ExitCode {
     let config_root = if root.is_file() {
-        root.parent().unwrap_or(Path::new("."))
+        root.parent().unwrap_or_else(|| Path::new("."))
     } else {
         root
     };
@@ -453,7 +453,7 @@ fn prepare_update(_source: &Path) -> Result<PathBuf, &'static str> {
 
 #[cfg(windows)]
 fn prepare_update(source: &Path) -> Result<PathBuf, &'static str> {
-    use std::{fs, io::Write};
+    use std::{fs, io::Write, os::windows::process::CommandExt};
     let source = source
         .canonicalize()
         .map_err(|_| "Local update source is unreadable")?;
@@ -542,8 +542,7 @@ try {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    use std::os::windows::process::CommandExt;
-    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     command
         .spawn()
         .map_err(|_| "Unable to start deferred installer")?;

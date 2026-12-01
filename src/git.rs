@@ -295,6 +295,7 @@ impl Git {
         &self,
         oids: &[&str],
     ) -> Result<HashMap<String, Option<Vec<u8>>>, &'static str> {
+        const CHUNK_BUDGET: usize = 24 * 1024 * 1024;
         let unique: BTreeSet<&str> = oids.iter().copied().collect();
         let mut out = HashMap::with_capacity(unique.len());
         if unique.is_empty() {
@@ -325,10 +326,10 @@ impl Git {
             if size > crate::model::MAX_FILE_BYTES {
                 out.insert(parts[0].to_owned(), None);
             } else {
-                to_fetch.push((parts[0].to_owned(), size as usize));
+                let len = usize::try_from(size).map_err(|_| "git-invalid-size")?;
+                to_fetch.push((parts[0].to_owned(), len));
             }
         }
-        const CHUNK_BUDGET: usize = 24 * 1024 * 1024;
         let mut start = 0;
         while start < to_fetch.len() {
             let mut batch_input = String::new();

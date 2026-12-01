@@ -56,7 +56,7 @@ impl MinSeverity {
             _ => 1,
         }
     }
-    fn threshold(self) -> u8 {
+    const fn threshold(self) -> u8 {
         match self {
             Self::Low => 1,
             Self::Medium => 2,

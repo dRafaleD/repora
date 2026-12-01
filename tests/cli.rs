@@ -140,7 +140,7 @@ fn git(path: &std::path::Path, args: &[&str]) -> String {
         .args(args)
         .output()
         .unwrap();
-    assert!(result.status.success(), "git command failed: {:?}", args);
+    assert!(result.status.success(), "git command failed: {args:?}");
     String::from_utf8(result.stdout).unwrap()
 }
 

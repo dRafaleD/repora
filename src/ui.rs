@@ -94,7 +94,7 @@ fn intro(root: &std::path::Path, p: &Presentation) {
     );
     println!("  {}", p.rule());
     let cores = thread::available_parallelism()
-        .map(|n| n.get())
+        .map(std::num::NonZero::get)
         .unwrap_or(1);
     let rules = crate::rules::ids().len();
     let info = [
@@ -450,7 +450,7 @@ pub fn run(mut root: PathBuf, p: Presentation) -> ExitCode {
                 {
                     Ok(mut file) => {
                         file.write_all(text.as_bytes())?;
-                        println!("\n  Saved: {:?}\n", path);
+                        println!("\n  Saved: {path:?}\n");
                     }
                     Err(_) => {
                         println!(

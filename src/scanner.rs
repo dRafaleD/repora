@@ -386,7 +386,7 @@ fn working_tree(
     report.excluded_files += excluded_files;
 
     let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(std::num::NonZero::get)
         .unwrap_or(1)
         .min(8)
         .min(targets.len());
@@ -403,7 +403,7 @@ fn working_tree(
     let next = AtomicUsize::new(0);
     let total_bytes = AtomicU64::new(report.bytes_read);
     let stopped = AtomicBool::new(false);
-    let batches: Vec<Vec<(usize, Report, crate::dependencies::Inventory)>> =
+    let mut ordered: Vec<(usize, Report, crate::dependencies::Inventory)> =
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
             for _ in 0..workers {
@@ -438,11 +438,12 @@ fn working_tree(
                     local
                 }));
             }
-            handles.into_iter().flat_map(|h| h.join().ok()).collect()
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok())
+                .flatten()
+                .collect()
         });
-
-    let mut ordered: Vec<(usize, Report, crate::dependencies::Inventory)> =
-        batches.into_iter().flatten().collect();
     ordered.sort_by_key(|(idx, _, _)| *idx);
     let total_targets = targets.len();
     for (pos, (_, file_report, file_deps)) in ordered.into_iter().enumerate() {

@@ -90,6 +90,7 @@ fn md_escape(text: &str) -> String {
 }
 
 pub fn markdown(report: &Report) -> String {
+    use std::fmt::Write as _;
     let high = report
         .findings
         .iter()
@@ -124,17 +125,19 @@ pub fn markdown(report: &Report) -> String {
         report.complete
     );
     if let Some(baseline) = &report.baseline {
-        out.push_str(&format!(
-            "\n**Baseline:** {} new / {} existing / resolved `{:?}`\n",
+        let _ = writeln!(
+            out,
+            "\n**Baseline:** {} new / {} existing / resolved `{:?}`",
             baseline.new, baseline.existing, baseline.resolved
-        ));
+        );
     }
     if !report.findings.is_empty() {
         out.push_str("\n### Findings\n\n| Severity | Rule | Location | Source | Guidance |\n|---|---|---|---|---|\n");
         for finding in &report.findings {
             let line = finding.line.map(|n| format!(":{n}")).unwrap_or_default();
-            out.push_str(&format!(
-                "| `{}` | `{}` | `{}{}` | {} ({}) | {} |\n",
+            let _ = writeln!(
+                out,
+                "| `{}` | `{}` | `{}{}` | {} ({}) | {} |",
                 md_escape(&finding.severity),
                 md_escape(&finding.rule),
                 md_escape(&finding.path),
@@ -142,18 +145,19 @@ pub fn markdown(report: &Report) -> String {
                 md_escape(&finding.source),
                 md_escape(&finding.git_status),
                 md_escape(&finding.message),
-            ));
+            );
         }
     }
     if !report.expired_exceptions.is_empty() {
         out.push_str("\n### Expired Exceptions\n\n");
         for exc in &report.expired_exceptions {
-            out.push_str(&format!(
-                "- `{}` on `{}` expired `{}`\n",
+            let _ = writeln!(
+                out,
+                "- `{}` on `{}` expired `{}`",
                 md_escape(&exc.rule),
                 md_escape(&exc.path),
                 md_escape(&exc.expires)
-            ));
+            );
         }
     }
     out.push_str("\n> Findings require review; no findings is not a security guarantee. Detected secret values and source excerpts are omitted.\n");
