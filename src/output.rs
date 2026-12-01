@@ -32,10 +32,28 @@ pub fn text(report: &Report) {
             println!("  Advisory: https://osv.dev/vulnerability/{id}");
         }
     }
+    let high = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "high")
+        .count();
+    let medium = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "medium")
+        .count();
+    let low = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == "low")
+        .count();
     println!(
-        "{} files/versions scanned; {} findings; {} exceptions; {} files skipped; {} directories and {} files excluded; {} errors.",
+        "{} files/versions scanned; {} findings ({} high, {} medium, {} low); {} exceptions; {} files skipped; {} directories and {} files excluded; {} errors.",
         report.scanned_files,
         report.findings.len(),
+        high,
+        medium,
+        low,
         report.suppressed.len(),
         report.skipped_files,
         report.excluded_directories,
@@ -97,7 +115,18 @@ fn uri(path: &str) -> String {
         .collect()
 }
 
+fn sarif_level(severity: &str) -> &'static str {
+    if severity == "high" {
+        "error"
+    } else if severity == "low" {
+        "note"
+    } else {
+        "warning"
+    }
+}
+
 pub fn sarif(report: &Report) -> Value {
+    let builtin = crate::rules::rules();
     let ids: BTreeSet<_> = report
         .findings
         .iter()
@@ -105,12 +134,36 @@ pub fn sarif(report: &Report) -> Value {
         .collect();
     let rules: Vec<_> = ids
         .iter()
-        .map(|id| json!({"id":id,"shortDescription":{"text":id}}))
+        .map(|id| {
+            let (short_desc, full_desc, level) =
+                if let Some(rule) = builtin.iter().find(|r| r.id == *id) {
+                    (
+                        rule.message.as_str(),
+                        rule.explanation.as_str(),
+                        sarif_level(&rule.severity),
+                    )
+                } else if let Some(finding) = report.findings.iter().find(|f| f.rule == *id) {
+                    (
+                        finding.message.as_str(),
+                        finding.explanation.as_str(),
+                        sarif_level(&finding.severity),
+                    )
+                } else {
+                    (*id, *id, "warning")
+                };
+            json!({
+                "id": id,
+                "shortDescription": {"text": short_desc},
+                "fullDescription": {"text": full_desc},
+                "defaultConfiguration": {"level": level},
+                "properties": {"tags": ["security"]}
+            })
+        })
         .collect();
     let results: Vec<_> = report.findings.iter().map(|finding| {
         let mut physical = json!({"artifactLocation":{"uri":uri(&finding.path),"uriBaseId":"%SRCROOT%"}});
         if let Some(line) = finding.line { physical["region"] = json!({"startLine":line}); }
-        json!({"ruleId":finding.rule,"level":if finding.severity == "high" {"error"} else if finding.severity=="low" {"note"} else {"warning"},
+        json!({"ruleId":finding.rule,"level":sarif_level(&finding.severity),
             "message":{"text":format!("{} {}",finding.explanation,finding.message)},
             "locations":[{"physicalLocation":physical}],
             "partialFingerprints":{"repora/redacted-context-v1":finding.fingerprint},

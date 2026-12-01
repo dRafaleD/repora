@@ -381,6 +381,20 @@ fn sarif_encodes_paths_and_never_contains_secret_values() {
         "config%20%23%C3%BC.txt"
     );
     assert!(
+        report["runs"][0]["tool"]["driver"]["rules"][0]["shortDescription"]["text"]
+            .as_str()
+            .is_some_and(|s| s != "hardcoded-secret" && !s.is_empty())
+    );
+    assert!(
+        report["runs"][0]["tool"]["driver"]["rules"][0]["fullDescription"]["text"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert_eq!(
+        report["runs"][0]["tool"]["driver"]["rules"][0]["defaultConfiguration"]["level"],
+        "warning"
+    );
+    assert!(
         !String::from_utf8(result.stdout)
             .unwrap()
             .contains("mustNeverLeakValue")
