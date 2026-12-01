@@ -479,7 +479,7 @@ fn prepare_update(source: &Path) -> Result<PathBuf, &'static str> {
         .join("bin/repora.exe")
         .canonicalize()
         .map_err(|_| "REPORA must be installed with Cargo before self-update")?;
-    if exe.canonicalize().ok() != Some(managed.clone()) {
+    if exe.canonicalize().ok().as_ref() != Some(&managed) {
         return Err("Self-update applies only to the Cargo-installed repora executable");
     }
     // Build first: the user authorizes execution of this explicit local update source, not scan targets.

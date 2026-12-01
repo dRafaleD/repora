@@ -31,7 +31,28 @@ jobs:
         run: cargo test --locked
       - name: Clippy lints
         shell: bash
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: |
+          if ! cargo clippy --locked --all-targets -- -D warnings; then
+            PY=$(command -v python3 || command -v python || true)
+            if [ -n "$PY" ]; then
+              cargo clippy --locked --all-targets --message-format=json -- -D warnings 2>/dev/null | "$PY" -c '
+          import json, sys
+          for line in sys.stdin:
+              try:
+                  msg = json.loads(line)
+              except Exception:
+                  continue
+              if msg.get("reason") == "compiler-message":
+                  m = msg["message"]
+                  if m.get("level") in ("error", "warning"):
+                      spans = m.get("spans") or []
+                      loc = f" file={spans[0][\"file_name\"]},line={spans[0][\"line_start\"]}" if spans else ""
+                      text = m.get("message", "").replace("\n", " ")
+                      print(f"::{m[\"level\"]}{loc}::{text}")
+          ' || true
+            fi
+            exit 1
+          fi
       - name: Repository scan and SARIF
         shell: bash
         run: |
