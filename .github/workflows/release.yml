@@ -37,7 +37,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             ext: zip
             bin: repora.exe
-          - os: macos-13
+          - os: macos-latest
             target: x86_64-apple-darwin
             ext: tar.gz
             bin: repora
@@ -55,16 +55,17 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          rustup target add ${{ matrix.target }}
       - name: Build release binary
         shell: bash
-        run: cargo build --release --locked --bin repora
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin repora
       - name: Package and upload asset
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p dist
-          cp "target/release/${{ matrix.bin }}" dist/
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" dist/
           cp LICENSE README.md dist/
           ARCHIVE="repora-${GITHUB_REF_NAME}-${{ matrix.target }}.${{ matrix.ext }}"
           if [ "${{ matrix.ext }}" = "zip" ]; then
