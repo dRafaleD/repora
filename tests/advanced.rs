@@ -590,3 +590,42 @@ fn parallel_working_tree_scan_is_deterministic_above_threshold() {
     assert_eq!(first["findings"], second["findings"]);
     assert_eq!(first["findings"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn history_diff_tree_scans_merge_commits_and_subsequent_edits() {
+    let dir = tempdir().unwrap();
+    git(dir.path(), &["init", "-q"]);
+    fs::write(dir.path().join("base.txt"), "clean base").unwrap();
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-qm", "base"]);
+    let main_branch = git(dir.path(), &["branch", "--show-current"]);
+
+    git(dir.path(), &["checkout", "-qb", "feature"]);
+    fs::write(
+        dir.path().join("feature.txt"),
+        secret("password", "syntheticMergeBranchSecret"),
+    )
+    .unwrap();
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-qm", "add secret on branch"]);
+
+    git(dir.path(), &["checkout", "-q", &main_branch]);
+    fs::write(dir.path().join("other.txt"), "clean main").unwrap();
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-qm", "main commit"]);
+    git(
+        dir.path(),
+        &["merge", "--no-ff", "-qm", "merge feature", "feature"],
+    );
+    git(dir.path(), &["rm", "-q", "feature.txt"]);
+    git(dir.path(), &["commit", "-qm", "cleanup secret"]);
+
+    let report = json(&run(
+        dir.path(),
+        &["--history", "--json", "--fail-on-findings"],
+    ));
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(report["findings"][0]["path"], "feature.txt");
+    assert_eq!(report["findings"][0]["source"], "history");
+}

@@ -231,6 +231,38 @@ impl Git {
         }
         Ok(blobs)
     }
+    pub fn commit_changes(&self, commit: &str) -> Result<Vec<Blob>, &'static str> {
+        let bytes = run(
+            &self.root,
+            &[
+                "diff-tree",
+                "--root",
+                "--no-commit-id",
+                "-r",
+                "-m",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--diff-filter=AMC",
+                "-z",
+                commit,
+            ],
+            16 * 1024 * 1024,
+        )?;
+        let mut tokens = bytes.split(|&b| b == 0).filter(|s| !s.is_empty());
+        let mut blobs = Vec::new();
+        while let Some(meta_bytes) = tokens.next() {
+            let path_bytes = tokens.next().ok_or("git-invalid-diff-tree")?;
+            let meta = std::str::from_utf8(meta_bytes).map_err(|_| "git-invalid-diff-tree")?;
+            let path = std::str::from_utf8(path_bytes).map_err(|_| "git-non-utf8-path")?;
+            let parts: Vec<_> = meta.split_whitespace().collect();
+            if parts.len() != 5 || !parts[0].starts_with(':') {
+                return Err("git-invalid-diff-tree");
+            }
+            blobs.push(Blob::new(parts[1], parts[3], path)?);
+        }
+        Ok(blobs)
+    }
     pub fn blob(&self, oid: &str) -> Result<Option<Vec<u8>>, &'static str> {
         let size = run(&self.root, &["cat-file", "-s", oid], 64)?;
         let size: u64 = std::str::from_utf8(&size)

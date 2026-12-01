@@ -190,8 +190,13 @@ pub fn scan(options: &Options<'_>) -> Result<Report, &'static str> {
                 }
                 let mut seen = HashSet::new();
                 let mut entries = 0;
-                for commit in commits {
-                    match git.tree(&commit) {
+                for (index, commit) in commits.iter().enumerate() {
+                    let result = if index == 0 {
+                        git.tree(commit)
+                    } else {
+                        git.commit_changes(commit)
+                    };
+                    match result {
                         Ok(blobs) => {
                             entries += blobs.len();
                             if entries > MAX_ENTRIES {
@@ -207,7 +212,7 @@ pub fn scan(options: &Options<'_>) -> Result<Report, &'static str> {
                                 git,
                                 &root,
                                 "history",
-                                Some(&commit),
+                                Some(commit),
                                 options.config,
                                 &rules,
                                 strict_coverage,
