@@ -113,8 +113,10 @@ impl Report {
         self.complete = false;
         self.limits_reached.push(limit.into());
     }
-    pub fn skip(&mut self, path: &str, source: &str, reason: &str) {
-        self.complete = false;
+    fn record_skip(&mut self, path: &str, source: &str, reason: &str, incomplete: bool) {
+        if incomplete {
+            self.complete = false;
+        }
         self.skipped_files += 1;
         if self.skipped.len() < 1000 {
             self.skipped.push(Skip {
@@ -123,6 +125,12 @@ impl Report {
                 reason: reason.into(),
             });
         }
+    }
+    pub fn skip(&mut self, path: &str, source: &str, reason: &str) {
+        self.record_skip(path, source, reason, true);
+    }
+    pub fn skip_binary(&mut self, path: &str, source: &str, strict: bool) {
+        self.record_skip(path, source, "binary-or-non-utf8", strict);
     }
     pub fn error(&mut self, reason: &str) {
         self.errors += 1;
@@ -144,6 +152,14 @@ impl Report {
         false
     }
     pub fn add(&mut self, finding: Finding, config: &crate::config::Config) {
+        self.add_with_inline(finding, config, None);
+    }
+    pub fn add_with_inline(
+        &mut self,
+        finding: Finding,
+        config: &crate::config::Config,
+        inline_reason: Option<String>,
+    ) {
         if config.disabled_rules.contains(&finding.rule) {
             return;
         }
@@ -151,18 +167,57 @@ impl Report {
             self.limit("finding-limit");
             return;
         }
-        if let Some(reason) = config.exception(&finding.rule, &finding.path, finding.line) {
+        let reason = config
+            .exception(&finding.rule, &finding.path, finding.line)
+            .map(str::to_owned)
+            .or(inline_reason);
+        if let Some(reason) = reason {
             self.suppressed.push(Suppression {
                 rule: finding.rule,
                 path: finding.path,
                 line: finding.line,
                 source: finding.source,
                 commit: finding.commit,
-                reason: reason.into(),
+                reason,
             });
         } else {
             self.findings.push(finding);
         }
+    }
+    pub fn merge_partial(&mut self, other: Self) -> bool {
+        self.scanned_files += other.scanned_files;
+        self.skipped_files += other.skipped_files;
+        self.errors += other.errors;
+        if !other.complete {
+            self.complete = false;
+        }
+        self.limits_reached.extend(other.limits_reached);
+        for item in other.skipped {
+            if self.skipped.len() >= 1000 {
+                break;
+            }
+            self.skipped.push(item);
+        }
+        self.bytes_read += other.bytes_read;
+        if self.bytes_read > MAX_TOTAL_BYTES {
+            self.limit("total-byte-limit");
+            return false;
+        }
+        for item in other.suppressed {
+            if self.findings.len() + self.suppressed.len() >= MAX_FINDINGS {
+                self.limit("finding-limit");
+                return false;
+            }
+            self.suppressed.push(item);
+        }
+        for item in other.findings {
+            if self.findings.len() + self.suppressed.len() >= MAX_FINDINGS {
+                self.limit("finding-limit");
+                return false;
+            }
+            self.findings.push(item);
+        }
+        !self.at_limit()
     }
     pub fn finish(&mut self) {
         let mut seen = std::collections::BTreeSet::new();

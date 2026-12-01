@@ -167,6 +167,115 @@ pub fn doctor(root: &Path, json: bool, _p: &Presentation) -> ExitCode {
     }
 }
 
+const STARTER_CONFIG: &str = r#"# REPORA configuration — https://github.com/dRafaleD/repora
+exclude = ["reports/**", "coverage/**"]
+disabled_rules = []
+respect_gitignore = false
+strict_coverage = false
+
+# Example justified exception:
+# [[exceptions]]
+# rule = "hardcoded-secret"
+# path = "tests/fixtures/**"
+# reason = "Synthetic test fixtures only."
+# expires = "2027-12-31"
+"#;
+
+const STARTER_WORKFLOW: &str = r#"name: REPORA Security Scan
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repora:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install REPORA
+        run: cargo install --git https://github.com/dRafaleD/repora.git --locked --bin repora
+      - name: Run REPORA scan
+        run: |
+          mkdir -p reports
+          repora scan . --format sarif --fail-on-findings --output reports/repora.sarif
+      - name: Upload SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: repora-sarif
+          path: reports/repora.sarif
+          if-no-files-found: ignore
+          retention-days: 7
+"#;
+
+pub fn init(root: &Path, hook: bool, ci: bool, force: bool) -> ExitCode {
+    if !root.is_dir() {
+        eprintln!("Init error: target directory does not exist.");
+        return ExitCode::from(2);
+    }
+    let mut files: Vec<(PathBuf, &str, bool)> =
+        vec![(root.join("repora.toml"), STARTER_CONFIG, false)];
+    if hook {
+        files.push((
+            root.join(".githooks/pre-commit"),
+            include_str!("../.githooks/pre-commit"),
+            true,
+        ));
+    }
+    if ci {
+        files.push((
+            root.join(".github/workflows/repora.yml"),
+            STARTER_WORKFLOW,
+            false,
+        ));
+    }
+    if !force && let Some((existing, _, _)) = files.iter().find(|(path, _, _)| path.exists()) {
+        eprintln!(
+            "Init error: {} already exists (pass --force to overwrite).",
+            existing.display()
+        );
+        return ExitCode::from(2);
+    }
+    for (path, content, executable) in &files {
+        if let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            eprintln!(
+                "Init error: unable to create directory {}.",
+                parent.display()
+            );
+            return ExitCode::from(2);
+        }
+        if std::fs::write(path, content).is_err() {
+            eprintln!("Init error: unable to write {}.", path.display());
+            return ExitCode::from(2);
+        }
+        #[cfg(unix)]
+        if *executable {
+            use std::os::unix::fs::PermissionsExt;
+            if std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).is_err() {
+                eprintln!(
+                    "Init error: unable to set executable permissions on {}.",
+                    path.display()
+                );
+                return ExitCode::from(2);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+        println!("Created {}", path.display());
+    }
+    if hook {
+        println!("Enable the hook with: git config core.hooksPath .githooks");
+    }
+    ExitCode::SUCCESS
+}
+
 pub fn update(source: Option<&Path>) -> ExitCode {
     let Some(source) = source else {
         println!(
@@ -206,12 +315,13 @@ fn prepare_update(source: &Path) -> Result<PathBuf, &'static str> {
     let manifest = fs::read_to_string(source.join("Cargo.toml"))
         .map_err(|_| "Local source must contain Cargo.toml")?;
     let manifest: toml::Value = toml::from_str(&manifest).map_err(|_| "Invalid source manifest")?;
-    if manifest
-        .get("package")
-        .and_then(|p| p.get("name"))
-        .and_then(toml::Value::as_str)
-        != Some("guvenlikbakici")
-        || !source.join("Cargo.lock").exists()
+    if !matches!(
+        manifest
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str),
+        Some("repora" | "guvenlikbakici")
+    ) || !source.join("Cargo.lock").exists()
     {
         return Err("Source must be the REPORA package with a Cargo.lock file");
     }

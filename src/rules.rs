@@ -39,6 +39,16 @@ pub fn rules() -> Vec<Rule> {
         ("slack-token", "high", "high", "Review and rotate the Slack token.", "A value resembling a Slack token was found.", r"\bxox[baprs]-[A-Za-z0-9-]{20,255}\b", false),
         ("stripe-secret", "high", "high", "Review and rotate the Stripe secret key.", "Stripe secret/restricted key format found; test keys are also reported.", r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,255}\b", false),
         ("npm-token", "high", "high", "Review and rotate the npm access token.", "An npm access-token format was found.", r"\bnpm_[A-Za-z0-9]{36,255}\b", false),
+        ("openai-api-key", "high", "high", "Review and revoke the OpenAI API key.", "Matches an OpenAI API key format; token validity has not been verified.", r"\b(?:sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,255}|sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20})\b", false),
+        ("anthropic-api-key", "high", "high", "Review and revoke the Anthropic API key.", "Matches an Anthropic API key format; token validity has not been verified.", r"\bsk-ant-(?:api\d{2}|admin\d{2})-[A-Za-z0-9_-]{20,255}\b", false),
+        ("huggingface-token", "high", "high", "Review and revoke the Hugging Face access token.", "Matches a Hugging Face user/fine-grained token format.", r"\bhf_[A-Za-z0-9]{30,255}\b", false),
+        ("groq-api-key", "high", "high", "Review and revoke the Groq API key.", "Matches a Groq API key format.", r"\bgsk_[A-Za-z0-9]{40,255}\b", false),
+        ("sendgrid-api-key", "high", "high", "Review and revoke the SendGrid API key.", "Matches a SendGrid API key format.", r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b", false),
+        ("telegram-bot-token", "high", "medium", "Revoke and regenerate the Telegram bot token via BotFather.", "Matches a Telegram Bot API token format.", r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b", false),
+        ("resend-api-key", "high", "high", "Review and revoke the Resend API key.", "Matches a Resend API key format.", r"\bre_[A-Za-z0-9]{24,255}\b", false),
+        ("jwt-token", "medium", "medium", "Avoid embedding signed JWT or Supabase tokens in source or config files.", "A JSON Web Token (JWT) was found; verify whether it grants live access.", r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", false),
+        ("bearer-token", "high", "medium", "Move Bearer credentials out of source files into runtime secrets.", "An authorization Bearer token literal was found.", r"(?i)\bBearer\s+(?P<secret>[A-Za-z0-9._~+/=-]{20,256})\b", false),
+        ("client-exposed-secret", "high", "medium", "Never expose secret or service-role keys through client-bundled environment prefixes.", "A client-public prefix (NEXT_PUBLIC_/VITE_/REACT_APP_/NUXT_PUBLIC_) is paired with a secret-like name.", r#"(?im)^\s*(?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]*(?:SECRET|PRIVATE|SERVICE_ROLE|API_KEY|TOKEN|PASSWORD)[A-Z0-9_]*\s*[:=]\s*["']?(?P<secret>[^\s"',;\x60}]{8,256})"#, true),
         ("hardcoded-secret", "medium", "medium", "Use environment variables or a secret store instead of hardcoded secrets.", "A password/token field may contain a hardcoded value of at least eight characters.", r#"(?i)\b(?:password|passwd|pwd|api[_-]?key|api[_-]?token|access[_-]?token|client[_-]?secret|secret[_-]?key|jwt[_-]?secret|secret[_-]?jwt)\b["']?\s*[:=]\s*["']?([^\s"',;\x60}]{8,256})"#, false),
         ("credential-url", "high", "high", "Separate credentials from the connection URL and rotate the password.", "A username:password section was found in a connection URL.", r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|https?)://[^\s/:@]{1,128}:[^\s/@]{4,256}@", false),
         ("service-account", "high", "medium", "Review the service-account file and rotate its private key.", "JSON service-account type found; review whether the file contains credentials.", r#""type"\s*:\s*"service_account""#, false),
@@ -57,6 +67,99 @@ pub fn rules() -> Vec<Rule> {
     ].into_iter().map(|(id,severity,confidence,message,explanation,pattern,config_only)| Rule {
         id:id.into(),severity:severity.into(),confidence:confidence.into(),message:message.into(),explanation:explanation.into(),pattern: Regex::new(pattern).expect("built-in regex"),config_only,path_filter:None,
     }).collect()
+}
+
+fn shannon_entropy(value: &str) -> f64 {
+    if value.is_empty() {
+        return 0.0;
+    }
+    let mut counts = [0usize; 256];
+    let bytes = value.as_bytes();
+    for &b in bytes {
+        counts[b as usize] += 1;
+    }
+    let len = bytes.len() as f64;
+    counts
+        .into_iter()
+        .filter(|&c| c > 0)
+        .map(|c| {
+            let p = c as f64 / len;
+            -p * p.log2()
+        })
+        .sum()
+}
+
+fn parse_inline_directive(text: &str, rule_id: &str) -> Option<String> {
+    let (_, rest) = text.split_once("repora:ignore")?;
+    let (targets_raw, note) = match rest.split_once("--") {
+        Some((before, after)) => (before, Some(after)),
+        None => (rest, None),
+    };
+    let cleaned = targets_raw
+        .trim()
+        .trim_end_matches("*/")
+        .trim_end_matches("-->")
+        .trim();
+    let targets_part = if let Some(inner) = cleaned
+        .strip_prefix('(')
+        .and_then(|s| s.split_once(')').map(|(a, _)| a))
+    {
+        inner
+    } else if cleaned.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-') {
+        cleaned
+    } else {
+        ""
+    };
+    let targets: Vec<&str> = targets_part
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .map(|s| s.trim())
+        .filter(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        .collect();
+    if !targets.is_empty() && !targets.contains(&rule_id) {
+        return None;
+    }
+    let detail = note
+        .map(|n| {
+            n.trim()
+                .trim_end_matches("*/")
+                .trim_end_matches("-->")
+                .trim()
+        })
+        .filter(|n| !n.is_empty())
+        .map(|n| {
+            n.chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect::<String>()
+        });
+    Some(match detail {
+        Some(reason) if !reason.is_empty() => format!("inline repora:ignore: {reason}"),
+        _ => "inline repora:ignore".into(),
+    })
+}
+
+fn inline_ignore(lines: &[&str], line_number: usize, rule_id: &str) -> Option<String> {
+    if let Some(current) = lines.get(line_number.saturating_sub(1))
+        && let Some(reason) = parse_inline_directive(current, rule_id)
+    {
+        return Some(reason);
+    }
+    if line_number >= 2
+        && let Some(prev) = lines.get(line_number - 2)
+    {
+        let trimmed = prev.trim_start();
+        let comment_line = ["#", "//", "/*", "*", "--", "<!--", ";"]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix));
+        if comment_line && let Some(reason) = parse_inline_directive(prev, rule_id) {
+            return Some(reason);
+        }
+    }
+    None
 }
 
 fn placeholder(value: &str) -> bool {
@@ -185,6 +288,7 @@ pub fn scan_content(
             .rsplit('/')
             .next()
             .is_some_and(|name| name.starts_with(".env"));
+    let lines: Vec<&str> = content.lines().collect();
     let mut seen = BTreeSet::new();
     let mut redacted = std::collections::BTreeMap::<usize, String>::new();
     let mut occurrences = std::collections::BTreeMap::<(String, String), usize>::new();
@@ -223,7 +327,27 @@ pub fn scan_content(
             {
                 continue;
             }
-            if rule.id == "hardcoded-secret" && placeholder(capture.get(1).unwrap().as_str()) {
+            if matches!(
+                rule.id.as_str(),
+                "hardcoded-secret" | "client-exposed-secret"
+            ) && capture
+                .get(1)
+                .is_some_and(|m| placeholder(m.as_str()) || shannon_entropy(m.as_str()) < 2.0)
+            {
+                continue;
+            }
+            if rule.id == "bearer-token"
+                && capture
+                    .get(1)
+                    .is_some_and(|m| placeholder(m.as_str()) || shannon_entropy(m.as_str()) < 3.0)
+            {
+                continue;
+            }
+            if rule.id == "jwt-token"
+                && capture
+                    .get(0)
+                    .is_some_and(|m| shannon_entropy(m.as_str()) < 3.0)
+            {
                 continue;
             }
             let matched = capture.get(0).unwrap();
@@ -263,7 +387,8 @@ pub fn scan_content(
                     &count.to_string(),
                 ]);
                 *count += 1;
-                report.add(finding, config);
+                let inline = inline_ignore(&lines, line, &rule.id);
+                report.add_with_inline(finding, config, inline);
             }
             if report.stop_if_limited() {
                 return;

@@ -1,6 +1,5 @@
 # Project self-scan: exceptions apply only to synthetic regression fixtures.
-# Terminal screenshots are documentation assets, outside text-analysis scope.
-exclude = ["reports/**", "docs/assets/**"]
+exclude = ["reports/**"]
 disabled_rules = []
 
 [[exceptions]]

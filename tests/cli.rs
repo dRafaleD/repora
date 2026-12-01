@@ -64,9 +64,21 @@ fn example_file_still_scanned_but_placeholder_is_suppressed() {
 }
 
 #[test]
-fn binary_and_large_files_make_coverage_incomplete() {
+fn binary_files_skip_cleanly_by_default_and_strict_coverage_marks_incomplete() {
     let dir = tempdir().unwrap();
-    fs::write(dir.path().join("binary"), [0u8, 255]).unwrap();
+    fs::write(dir.path().join("binary.png"), [0u8, 255]).unwrap();
+    let default_result = run(dir.path());
+    assert_eq!(default_result.status.code(), Some(0));
+    let default_report = json_output(&default_result);
+    assert_eq!(default_report["complete"], true);
+    assert_eq!(default_report["skipped_files"], 1);
+    assert_eq!(default_report["skipped"][0]["reason"], "binary-or-non-utf8");
+
+    let strict_result = scan_args(dir.path(), &["--strict-coverage", "--json"]);
+    assert_eq!(strict_result.status.code(), Some(2));
+    let strict_report = json_output(&strict_result);
+    assert_eq!(strict_report["complete"], false);
+
     let file = fs::File::create(dir.path().join("large.txt")).unwrap();
     file.set_len(4 * 1024 * 1024 + 1).unwrap();
     let result = run(dir.path());
@@ -495,5 +507,44 @@ fn workflow_rules_only_apply_to_workflow_paths() {
             .unwrap()
             .iter()
             .all(|f| f["path"] == ".github/workflows/build.yml")
+    );
+}
+
+#[test]
+fn repora_toml_takes_precedence_over_legacy_config() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("fixture.txt"),
+        "password=precedenceTestSecret",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("guvenlikbakici.toml"),
+        "disabled_rules=['hardcoded-secret']\n",
+    )
+    .unwrap();
+    assert_eq!(run(dir.path()).status.code(), Some(0));
+    fs::write(dir.path().join("repora.toml"), "disabled_rules=[]\n").unwrap();
+    assert_eq!(run(dir.path()).status.code(), Some(1));
+}
+
+#[test]
+fn respect_gitignore_skips_ignored_files_when_opted_in() {
+    let dir = repo();
+    fs::write(dir.path().join(".gitignore"), "ignored.txt\n").unwrap();
+    fs::write(
+        dir.path().join("ignored.txt"),
+        "password=ignoredSecretValue123",
+    )
+    .unwrap();
+    assert_eq!(run(dir.path()).status.code(), Some(1));
+    let skipped = scan_args(
+        dir.path(),
+        &["--respect-gitignore", "--json", "--fail-on-findings"],
+    );
+    assert_eq!(skipped.status.code(), Some(0));
+    assert_eq!(
+        json_output(&skipped)["findings"].as_array().unwrap().len(),
+        0
     );
 }

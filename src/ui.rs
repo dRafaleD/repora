@@ -521,6 +521,8 @@ pub fn run(mut root: PathBuf, p: Presentation) -> ExitCode {
                                 dependencies: false,
                                 inventory: true,
                                 all_refs: false,
+                                strict_coverage: false,
+                                respect_gitignore: false,
                             };
                             match scanner::scan(&options) {
                                 Ok(result) => {
@@ -591,6 +593,8 @@ pub fn run(mut root: PathBuf, p: Presentation) -> ExitCode {
                 dependencies: action == 4,
                 inventory: false,
                 all_refs,
+                strict_coverage: false,
+                respect_gitignore: false,
             };
             println!("\n  {}\n", p.paint("Scan started…", Color::Green));
             let start = Instant::now();

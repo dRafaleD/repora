@@ -138,7 +138,11 @@ fn invalid_baselines_and_incomplete_scan_cannot_pass_or_overwrite() {
     assert_eq!(
         run(
             dir.path(),
-            &["--save-baseline", new_baseline.to_str().unwrap()]
+            &[
+                "--strict-coverage",
+                "--save-baseline",
+                new_baseline.to_str().unwrap()
+            ]
         )
         .status
         .code(),
@@ -433,4 +437,156 @@ fn private_npm_registry_config_blocks_package_metadata_inventory() {
             .unwrap()
             .contains("internal-app")
     );
+}
+
+#[test]
+fn vibe_coding_rules_and_entropy_filtering_work_without_leaking_values() {
+    let dir = tempdir().unwrap();
+    let openai = format!("sk-proj-{}", "aB3dE5fG7hJ9kL1m".repeat(2));
+    let anthropic = format!("sk-ant-api03-{}", "Xy9Zw8Vu7Ts6Rq5P".repeat(2));
+    let hf = format!("hf_{}", "AbCdEfGhIj123456".repeat(2));
+    let groq = format!("gsk_{}", "MnOpQrStUv123456".repeat(3));
+    let sg = format!(
+        "SG.{}.{}",
+        "AbCdEfGhIjKlMnOpQrStUv", "1234567890AbCdEfGhIjKlMnOpQrStUvWxYz1234567"
+    );
+    let tg = format!("123456789:AA{}", "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xYz");
+    let resend = format!("re_{}", "AbCdEfGh12345678".repeat(2));
+    let jwt = format!(
+        "eyJ{}.eyJ{}.{}",
+        "hbGciOiJIUzI1NiJ9",
+        "c3ViIjoiMTIzNDU2Nzg5MCJ9",
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    );
+    let bearer_real = format!("Bearer {}", "xY9zK2mP4qR7sT1vW5aB8cD");
+    let bearer_low_entropy = format!("Bearer {}", "a".repeat(24));
+    let next_public = format!(
+        "NEXT_PUBLIC_{}={}",
+        "SERVICE_ROLE_KEY", "sUp3rR4nd0mClientLeak99"
+    );
+    let low_entropy_pass = secret("password", &"a".repeat(12));
+    fs::write(
+        dir.path().join(".env"),
+        format!(
+            "{openai}\n{anthropic}\n{hf}\n{groq}\n{sg}\n{tg}\n{resend}\n{jwt}\n{bearer_real}\n{bearer_low_entropy}\n{next_public}\n{low_entropy_pass}\n"
+        ),
+    )
+    .unwrap();
+    let result = run(dir.path(), &["--json", "--fail-on-findings"]);
+    assert_eq!(result.status.code(), Some(1));
+    let raw_out = String::from_utf8(result.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&raw_out).unwrap();
+    let rules: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule"].as_str().unwrap())
+        .collect();
+    for expected in [
+        "openai-api-key",
+        "anthropic-api-key",
+        "huggingface-token",
+        "groq-api-key",
+        "sendgrid-api-key",
+        "telegram-bot-token",
+        "resend-api-key",
+        "jwt-token",
+        "bearer-token",
+        "client-exposed-secret",
+    ] {
+        assert!(rules.contains(&expected), "missing rule {expected}");
+    }
+    assert!(!rules.contains(&"hardcoded-secret"));
+    assert_eq!(rules.iter().filter(|&&r| r == "bearer-token").count(), 1);
+    for secret_val in [
+        &openai,
+        &anthropic,
+        &hf,
+        &groq,
+        &sg,
+        &tg,
+        &resend,
+        &jwt,
+        "xY9zK2mP4qR7sT1vW5aB8cD",
+        "sUp3rR4nd0mClientLeak99",
+    ] {
+        assert!(!raw_out.contains(secret_val), "leaked {secret_val}");
+    }
+}
+
+#[test]
+fn inline_repora_ignore_suppresses_with_audit_trail() {
+    let dir = tempdir().unwrap();
+    let first = secret("password", "syntheticInlineOne123");
+    let second = secret("api_key", "syntheticInlineTwo456");
+    let third = secret("secret_key", "syntheticActiveThree789");
+    fs::write(
+        dir.path().join("app.env"),
+        format!(
+            "{first} # repora:ignore hardcoded-secret -- synthetic test value\n# repora:ignore\n{second}\n{third}\n"
+        ),
+    )
+    .unwrap();
+    let report = json(&run(dir.path(), &["--json"]));
+    let findings = report["findings"].as_array().unwrap();
+    let suppressed = report["suppressed"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["line"], 4);
+    assert_eq!(suppressed.len(), 2);
+    assert!(
+        suppressed
+            .iter()
+            .any(|s| s["line"] == 1 && s["reason"] == "inline repora:ignore: synthetic test value")
+    );
+    assert!(
+        suppressed
+            .iter()
+            .any(|s| s["line"] == 3 && s["reason"] == "inline repora:ignore")
+    );
+}
+
+#[test]
+fn init_generates_clean_config_hook_and_ci_without_overwriting() {
+    let dir = tempdir().unwrap();
+    let first = Command::new(env!("CARGO_BIN_EXE_repora"))
+        .arg("init")
+        .arg(dir.path())
+        .args(["--hook", "--ci"])
+        .output()
+        .unwrap();
+    assert_eq!(first.status.code(), Some(0));
+    assert!(dir.path().join("repora.toml").exists());
+    assert!(dir.path().join(".githooks/pre-commit").exists());
+    assert!(dir.path().join(".github/workflows/repora.yml").exists());
+
+    // Self-scanning the initialized repo should pass with 0 findings.
+    let scan = run(dir.path(), &["--json", "--fail-on-findings"]);
+    assert_eq!(scan.status.code(), Some(0));
+    assert_eq!(json(&scan)["findings"].as_array().unwrap().len(), 0);
+
+    // Refuses to overwrite without --force.
+    let second = Command::new(env!("CARGO_BIN_EXE_repora"))
+        .arg("init")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(second.status.code(), Some(2));
+}
+
+#[test]
+fn parallel_working_tree_scan_is_deterministic_above_threshold() {
+    let dir = tempdir().unwrap();
+    for i in 0..16 {
+        let content = if i % 4 == 0 {
+            secret("password", &format!("syntheticParallel{i:02}Value"))
+        } else {
+            format!("clean file {i}")
+        };
+        fs::write(dir.path().join(format!("file_{i:02}.txt")), content).unwrap();
+    }
+    let first = json(&run(dir.path(), &["--json"]));
+    let second = json(&run(dir.path(), &["--json"]));
+    assert_eq!(first["scanned_files"], 16);
+    assert_eq!(first["findings"], second["findings"]);
+    assert_eq!(first["findings"].as_array().unwrap().len(), 4);
 }

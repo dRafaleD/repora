@@ -9,6 +9,7 @@ use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use walkdir::{DirEntry, WalkDir};
 
@@ -22,6 +23,8 @@ pub struct Options<'a> {
     pub dependencies: bool,
     pub inventory: bool,
     pub all_refs: bool,
+    pub strict_coverage: bool,
+    pub respect_gitignore: bool,
 }
 
 fn default_excluded(entry: &DirEntry) -> bool {
@@ -83,16 +86,20 @@ pub fn scan(options: &Options<'_>) -> Result<Report, &'static str> {
     report
         .expired_exceptions
         .clone_from(&options.config.expired_exceptions);
+    let strict_coverage = options.strict_coverage || options.config.strict_coverage;
+    let respect_gitignore = options.respect_gitignore || options.config.respect_gitignore;
     report.scope_id = crate::fingerprint::hash(&[
         &normalized(&root),
         &report.mode,
         &format!(
-            "history={}:{}:{};dependencies={};inventory={};ref={:?}",
+            "history={}:{}:{};dependencies={};inventory={};strict={};gitignore={};ref={:?}",
             options.history,
             options.max_commits,
             options.all_refs,
             options.dependencies,
             options.inventory,
+            strict_coverage,
+            respect_gitignore,
             options.changed
         ),
         &options.config.policy_signature,
@@ -148,6 +155,7 @@ pub fn scan(options: &Options<'_>) -> Result<Report, &'static str> {
                 None,
                 options.config,
                 &rules,
+                strict_coverage,
                 &mut report,
                 &mut dependencies,
             ),
@@ -167,6 +175,8 @@ pub fn scan(options: &Options<'_>) -> Result<Report, &'static str> {
             changed.as_ref(),
             options.config,
             &rules,
+            strict_coverage,
+            respect_gitignore,
             &mut report,
             &mut dependencies,
         );
@@ -200,6 +210,7 @@ pub fn scan(options: &Options<'_>) -> Result<Report, &'static str> {
                                 Some(&commit),
                                 options.config,
                                 &rules,
+                                strict_coverage,
                                 &mut report,
                                 &mut crate::dependencies::Inventory::default(),
                             );
@@ -243,17 +254,63 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
     }
 }
 
+struct WorkTarget {
+    disk_path: PathBuf,
+    rel_path: String,
+    git_status: &'static str,
+}
+
+fn scan_work_target(
+    target: &WorkTarget,
+    config: &Config,
+    rules: &[Rule],
+    strict_coverage: bool,
+    report: &mut Report,
+    dependencies: &mut crate::dependencies::Inventory,
+) {
+    let location = Location {
+        path: &target.rel_path,
+        git_status: target.git_status,
+        source: "working-tree",
+        commit: None,
+    };
+    rules::scan_name(&location, report, config);
+    if report.stop_if_limited() {
+        return;
+    }
+    match read_file(&target.disk_path) {
+        Ok(Some(bytes)) => analyze(
+            &bytes,
+            &location,
+            config,
+            rules,
+            strict_coverage,
+            report,
+            dependencies,
+        ),
+        Ok(None) => report.skip(&target.rel_path, "working-tree", "file-size-limit"),
+        Err(_) => {
+            report.error("file-read-error");
+            report.skip(&target.rel_path, "working-tree", "unreadable-file");
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn working_tree(
     root: &Path,
     git: Option<&Git>,
     changed: Option<&BTreeSet<String>>,
     config: &Config,
     rules: &[Rule],
+    strict_coverage: bool,
+    respect_gitignore: bool,
     report: &mut Report,
     dependencies: &mut crate::dependencies::Inventory,
 ) {
     let mut excluded = 0;
     let mut excluded_files = 0;
+    let mut targets = Vec::new();
     let walker = WalkDir::new(root)
         .follow_links(false)
         .max_depth(64)
@@ -310,30 +367,88 @@ fn working_tree(
             continue;
         }
         let status = git.map(|git| git.status(entry.path())).unwrap_or("unknown");
-        let location = Location {
-            path: &path,
+        if respect_gitignore && status == "ignored" {
+            report.excluded_files += 1;
+            continue;
+        }
+        targets.push(WorkTarget {
+            disk_path: entry.into_path(),
+            rel_path: path,
             git_status: status,
-            source: "working-tree",
-            commit: None,
-        };
-        rules::scan_name(&location, report, config);
-        if report.stop_if_limited() {
-            break;
-        }
-        match read_file(entry.path()) {
-            Ok(Some(bytes)) => analyze(&bytes, &location, config, rules, report, dependencies),
-            Ok(None) => report.skip(&path, "working-tree", "file-size-limit"),
-            Err(_) => {
-                report.error("file-read-error");
-                report.skip(&path, "working-tree", "unreadable-file");
-            }
-        }
-        if report.stop_if_limited() {
-            break;
-        }
+        });
     }
     report.excluded_directories += excluded;
     report.excluded_files += excluded_files;
+
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8)
+        .min(targets.len());
+    if workers <= 1 || targets.len() <= 8 {
+        for target in &targets {
+            scan_work_target(target, config, rules, strict_coverage, report, dependencies);
+            if report.stop_if_limited() {
+                break;
+            }
+        }
+        return;
+    }
+
+    let next = AtomicUsize::new(0);
+    let total_bytes = AtomicU64::new(report.bytes_read);
+    let stopped = AtomicBool::new(false);
+    let batches: Vec<Vec<(usize, Report, crate::dependencies::Inventory)>> =
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for _ in 0..workers {
+                handles.push(scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        if stopped.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let idx = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(target) = targets.get(idx) else {
+                            break;
+                        };
+                        let mut file_report = Report::new(&report.mode);
+                        let mut file_deps = crate::dependencies::Inventory::default();
+                        scan_work_target(
+                            target,
+                            config,
+                            rules,
+                            strict_coverage,
+                            &mut file_report,
+                            &mut file_deps,
+                        );
+                        let seen_bytes = total_bytes
+                            .fetch_add(file_report.bytes_read, Ordering::Relaxed)
+                            + file_report.bytes_read;
+                        if seen_bytes >= MAX_TOTAL_BYTES {
+                            stopped.store(true, Ordering::Relaxed);
+                        }
+                        local.push((idx, file_report, file_deps));
+                    }
+                    local
+                }));
+            }
+            handles.into_iter().flat_map(|h| h.join().ok()).collect()
+        });
+
+    let mut ordered: Vec<(usize, Report, crate::dependencies::Inventory)> =
+        batches.into_iter().flatten().collect();
+    ordered.sort_by_key(|(idx, _, _)| *idx);
+    let total_targets = targets.len();
+    for (pos, (_, file_report, file_deps)) in ordered.into_iter().enumerate() {
+        dependencies.merge(file_deps);
+        if !report.merge_partial(file_report) {
+            break;
+        }
+        if pos + 1 < total_targets && report.stop_if_limited() {
+            break;
+        }
+    }
 }
 
 fn read_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
@@ -359,6 +474,7 @@ fn scan_blobs(
     commit: Option<&str>,
     config: &Config,
     rules: &[Rule],
+    strict_coverage: bool,
     report: &mut Report,
     dependencies: &mut crate::dependencies::Inventory,
 ) {
@@ -404,7 +520,15 @@ fn scan_blobs(
             continue;
         }
         match git.blob(&blob.oid) {
-            Ok(Some(bytes)) => analyze(&bytes, &location, config, rules, report, dependencies),
+            Ok(Some(bytes)) => analyze(
+                &bytes,
+                &location,
+                config,
+                rules,
+                strict_coverage,
+                report,
+                dependencies,
+            ),
             Ok(None) => report.skip(&path, source, "file-size-limit"),
             Err(err) => {
                 report.error(err);
@@ -422,6 +546,7 @@ fn analyze(
     location: &Location<'_>,
     config: &Config,
     rules: &[Rule],
+    strict_coverage: bool,
     report: &mut Report,
     dependencies: &mut crate::dependencies::Inventory,
 ) {
@@ -433,7 +558,7 @@ fn analyze(
     let content = match std::str::from_utf8(bytes) {
         Ok(content) if !content.contains('\0') => content,
         _ => {
-            report.skip(location.path, location.source, "binary-or-non-utf8");
+            report.skip_binary(location.path, location.source, strict_coverage);
             return;
         }
     };

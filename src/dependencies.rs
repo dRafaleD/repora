@@ -39,6 +39,14 @@ struct CargoPackage {
 }
 
 impl Inventory {
+    pub fn merge(&mut self, other: Self) {
+        self.entries.extend(other.entries);
+        self.errors += other.errors;
+        self.unsupported += other.unsupported;
+        self.lockfiles += other.lockfiles;
+        self.private_npm_roots.extend(other.private_npm_roots);
+    }
+
     pub fn collect(&mut self, location: &Location<'_>, content: &str) {
         let name = location.path.rsplit('/').next().unwrap_or(location.path);
         if [".npmrc", ".yarnrc.yml"].contains(&name) {

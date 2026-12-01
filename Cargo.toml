@@ -1,8 +1,8 @@
 [package]
-name = "guvenlikbakici"
-version = "0.4.0"
+name = "repora"
+version = "0.5.0"
 edition = "2024"
-description = "Offline repository secret and sensitive-file scanner"
+description = "Offline-first Rust CLI for repository secrets, risky configuration, Git history and dependency review."
 repository = "https://github.com/dRafaleD/repora"
 readme = "README.md"
 license = "MIT"

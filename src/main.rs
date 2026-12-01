@@ -65,6 +65,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Create a starter repora.toml (and optional hook or CI workflow)
+    Init {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Also create .githooks/pre-commit
+        #[arg(long)]
+        hook: bool,
+        /// Also create .github/workflows/repora.yml
+        #[arg(long)]
+        ci: bool,
+        /// Overwrite existing files
+        #[arg(long)]
+        force: bool,
+    },
     /// Prepare an update from an explicitly provided local source directory
     Update {
         #[arg(long)]
@@ -84,7 +98,7 @@ enum Command {
         format: Format,
         #[arg(long)]
         fail_on_findings: bool,
-        /// TOML configuration file; defaults to guvenlikbakici.toml in the scan root
+        /// TOML configuration file; defaults to repora.toml (or legacy guvenlikbakici.toml) in the scan root
         #[arg(long)]
         config: Option<PathBuf>,
         /// Scan HEAD history in addition to working-tree files
@@ -119,6 +133,12 @@ enum Command {
         /// Save JSON/SARIF/HTML output to a new file (text is not supported)
         #[arg(long)]
         output: Option<PathBuf>,
+        /// Treat skipped binary/non-UTF-8 files as incomplete coverage (exit code 2)
+        #[arg(long)]
+        strict_coverage: bool,
+        /// Skip files ignored by Git (.gitignore) during working-tree scans
+        #[arg(long)]
+        respect_gitignore: bool,
     },
 }
 
@@ -154,6 +174,14 @@ fn main() -> ExitCode {
         Some(Command::Doctor { path, json }) => {
             return diagnostics::doctor(&path, json, &presentation);
         }
+        Some(Command::Init {
+            path,
+            hook,
+            ci,
+            force,
+        }) => {
+            return diagnostics::init(&path, hook, ci, force);
+        }
         Some(Command::Update { source }) => return diagnostics::update(source.as_deref()),
         Some(Command::Ui { path }) => return ui::run(path, presentation),
         Some(command) => command,
@@ -183,6 +211,8 @@ fn main() -> ExitCode {
         only_new,
         save_baseline,
         output,
+        strict_coverage,
+        respect_gitignore,
     } = command
     else {
         unreachable!()
@@ -209,6 +239,8 @@ fn main() -> ExitCode {
         dependencies,
         inventory,
         all_refs,
+        strict_coverage,
+        respect_gitignore,
     };
     let mut report = match scanner::scan(&options) {
         Ok(report) => report,

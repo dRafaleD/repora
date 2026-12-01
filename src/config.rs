@@ -9,6 +9,8 @@ struct RawConfig {
     exclude: Vec<String>,
     exceptions: Vec<RawException>,
     custom_rules: Vec<RawCustomRule>,
+    strict_coverage: bool,
+    respect_gitignore: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -53,12 +55,20 @@ pub struct Config {
     pub exceptions: Vec<Exception>,
     pub expired_exceptions: Vec<crate::model::ExpiredException>,
     pub custom_rules: Vec<crate::rules::Rule>,
+    pub strict_coverage: bool,
+    pub respect_gitignore: bool,
     pub policy_signature: String,
 }
 
 impl Config {
     pub fn load(root: &Path, explicit: Option<&Path>) -> Result<Self, &'static str> {
-        let default = root.join("guvenlikbakici.toml");
+        let primary = root.join("repora.toml");
+        let legacy = root.join("guvenlikbakici.toml");
+        let default = if primary.exists() || !legacy.exists() {
+            primary
+        } else {
+            legacy
+        };
         let path = explicit.unwrap_or(&default);
         let raw = if explicit.is_none() && !path.exists() {
             RawConfig::default()
@@ -186,6 +196,8 @@ impl Config {
                 expired,
             });
         }
+        let strict_coverage = raw.strict_coverage;
+        let respect_gitignore = raw.respect_gitignore;
         Ok(Self {
             disabled_rules: raw.disabled_rules,
             exclude_patterns: raw.exclude,
@@ -197,6 +209,8 @@ impl Config {
             ]),
             expired_exceptions,
             custom_rules,
+            strict_coverage,
+            respect_gitignore,
         })
     }
 
