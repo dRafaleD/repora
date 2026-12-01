@@ -32,26 +32,44 @@ jobs:
       - name: Clippy lints
         shell: bash
         run: |
-          if ! cargo clippy --locked --all-targets -- -D warnings; then
-            PY=$(command -v python3 || command -v python || true)
-            if [ -n "$PY" ]; then
-              cargo clippy --locked --all-targets --message-format=json -- -D warnings 2>/dev/null | "$PY" -c '
+          PY=$(command -v python3 || command -v python || true)
+          if [ -n "$PY" ]; then
+            cargo clippy --locked --all-targets --message-format=json -- -D warnings | "$PY" -c '
           import json, sys
+          failed = False
           for line in sys.stdin:
+              line = line.strip()
+              if not line.startswith("{"):
+                  print(line)
+                  continue
               try:
                   msg = json.loads(line)
               except Exception:
+                  print(line)
                   continue
               if msg.get("reason") == "compiler-message":
                   m = msg["message"]
+                  rendered = m.get("rendered") or m.get("message") or ""
+                  if rendered:
+                      print(rendered, file=sys.stderr)
                   if m.get("level") in ("error", "warning"):
+                      if m.get("level") == "error":
+                          failed = True
                       spans = m.get("spans") or []
-                      loc = f" file={spans[0][\"file_name\"]},line={spans[0][\"line_start\"]}" if spans else ""
-                      text = m.get("message", "").replace("\n", " ")
-                      print(f"::{m[\"level\"]}{loc}::{text}")
-          ' || true
-            fi
-            exit 1
+                      if spans:
+                          f = spans[0].get("file_name", "")
+                          ln = spans[0].get("line_start", 1)
+                          loc = f" file={f},line={ln}"
+                      else:
+                          loc = ""
+                      txt = (m.get("message") or "").replace("\n", " ")
+                      lvl = m.get("level")
+                      if txt != "aborting due to 1 previous error" and not txt.startswith("aborting due to"):
+                          print(f"::{lvl}{loc}::{txt}")
+          sys.exit(1 if failed else 0)
+          '
+          else
+            cargo clippy --locked --all-targets -- -D warnings
           fi
       - name: Repository scan and SARIF
         shell: bash
